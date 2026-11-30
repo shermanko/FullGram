@@ -13,6 +13,7 @@ public final class ChatMessageSwipeToReplyNode: ASDisplayNode {
         case reply
         case like
         case unlike
+        case bookmark
     }
     
     private var backgroundContent: WallpaperBubbleBackgroundNode?
@@ -49,6 +50,17 @@ public final class ChatMessageSwipeToReplyNode: ASDisplayNode {
                     context.setFillColor(foregroundColor.cgColor)
                     context.fill(imageRect)
                 }
+            case .bookmark:
+                let path = UIBezierPath()
+                path.move(to: CGPoint(x: 11.0, y: 24.0))
+                path.addLine(to: CGPoint(x: 22.0, y: 24.0))
+                path.addLine(to: CGPoint(x: 22.0, y: 9.0))
+                path.addLine(to: CGPoint(x: 16.5, y: 12.5))
+                path.addLine(to: CGPoint(x: 11.0, y: 9.0))
+                path.close()
+                context.setFillColor(foregroundColor.cgColor)
+                context.addPath(path.cgPath)
+                context.fillPath()
             case .like, .unlike:
                 if let image = UIImage(bundleImageName: action == .like ? "Chat/Reactions/SwipeActionHeartFilled" : "Chat/Reactions/SwipeActionHeartBroken") {
                     let imageRect = CGRect(origin: CGPoint(x: floor((size.width - image.size.width) / 2.0), y: floor((size.height - image.size.height) / 2.0)), size: image.size)
@@ -221,6 +233,8 @@ public extension ChatMessageSwipeToReplyNode.Action {
                 self = .reply
             case .reply:
                 self = .reply
+            case .bookmark:
+                self = .bookmark
             }
         } else {
             self = .reply

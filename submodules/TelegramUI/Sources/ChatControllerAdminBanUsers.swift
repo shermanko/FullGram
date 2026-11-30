@@ -420,26 +420,6 @@ extension ChatControllerImpl {
     }
         
     func beginDeleteMessagesWithUndo(messageIds: Set<EngineMessage.Id>, type: InteractiveMessagesDeletionType) {
-        let deleteStyle = FullGramExtras.shared.deleteAnimationStyle
-        if deleteStyle != .none {
-            let hostView = self.chatDisplayNode.view
-            var snapshots: [(view: UIView, frameInHost: CGRect)] = []
-            self.chatDisplayNode.historyNode.forEachItemNode { itemNode in
-                if let itemNode = itemNode as? ChatMessageItemView,
-                   let item = itemNode.item,
-                   messageIds.contains(item.message.id),
-                   let snap = itemNode.view.snapshotView(afterScreenUpdates: false) {
-                    let frameInHost = itemNode.view.convert(itemNode.bounds, to: hostView)
-                    if !frameInHost.isEmpty && frameInHost.intersects(hostView.bounds) {
-                        snapshots.append((view: snap, frameInHost: frameInHost))
-                    }
-                }
-            }
-            if !snapshots.isEmpty {
-                FullGramPaperTrashAnimator.animateDelete(snapshots: snapshots, in: hostView, styleRaw: deleteStyle.rawValue)
-            }
-        }
-
         var deleteImmediately = false
         if case .forEveryone = type {
             deleteImmediately = true

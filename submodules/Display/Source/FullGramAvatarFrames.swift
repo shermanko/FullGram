@@ -278,6 +278,7 @@ public enum FullGramAvatarFrames {
 
     private static let showInChatsKey = "fullgram.frames.showInChats"
 
+    private static let publishedFramesBaseURL = "https://fullgram.korsakovx.workers.dev/frames/"
     private static let workerFramesBaseURL = "https://fullgram.korsakovx.workers.dev/assets/frames/"
     private static let rawBaseURL = "https://raw.githubusercontent.com/shermanko/FullGram/release/next/assets/frames/"
     private static let cdnBaseURL = "https://cdn.jsdelivr.net/gh/shermanko/FullGram@release/next/assets/frames/"
@@ -296,6 +297,7 @@ public enum FullGramAvatarFrames {
         guard !trimmed.isEmpty,
               let url = URL(string: trimmed),
               url.scheme?.lowercased() == "https",
+              url.port == nil || url.port == 443,
               url.user == nil,
               url.password == nil,
               let host = url.host?.lowercased(),
@@ -509,6 +511,8 @@ public enum FullGramAvatarFrames {
         FullGramAvatarFramePreset(id: "fg_chrome_wings", title: "FG Chrome Wings", category: "FullGram", fileName: "fg_chrome_wings", accentHex: 0xE2E8F0, isBundled: true),
         FullGramAvatarFramePreset(id: "fg_crimson_wings", title: "FG Crimson Wings", category: "FullGram", fileName: "fg_crimson_wings", accentHex: 0xFF2E4C, isBundled: true),
         FullGramAvatarFramePreset(id: "fg_solar_flare", title: "FG Solar Orange", category: "FullGram", fileName: "fg_solar_flare", accentHex: 0xFF8C00, isBundled: true),
+        FullGramAvatarFramePreset(id: "fg_pepe_green", title: "Green Pepe", category: "FullGram", fileName: "fg_pepe_green", accentHex: 0x72DA31, isBundled: true),
+        FullGramAvatarFramePreset(id: "fg_boykisser", title: "Boykisser", category: "FullGram", fileName: "fg_boykisser", accentHex: 0xD7AEFF, isBundled: true),
         FullGramAvatarFramePreset(id: "fg_mascot_sparkle", title: "FG Mascot Sparkle", category: "FullGram", fileName: "fg_mascot_sparkle", accentHex: 0xF472B6, isBundled: true),
         FullGramAvatarFramePreset(id: "fg_obsidian_blade", title: "FG Obsidian Edge", category: "FullGram", fileName: "fg_obsidian_blade", accentHex: 0x94A3B8, isBundled: true),
         FullGramAvatarFramePreset(id: "fg_neon_core", title: "FG Neon Core", category: "FullGram", fileName: "fg_neon_core", accentHex: 0x00F5D4, isBundled: true),
@@ -594,14 +598,13 @@ public enum FullGramAvatarFrames {
         return list
     }
 
-    public static var allFrames: [FullGramAvatarFramePreset] {
-        let local = self.builtInFrames + self.customFullGramFrames
-        let discord = FullGramDiscordCosmeticsCatalog.shared.frames
-        guard !discord.isEmpty else {
-            return local
+    public static let allFrames = customFullGramFrames
+
+    public static func favoritePresets(forPeerId peerId: Int64) -> [FullGramAvatarFramePreset] {
+        let uploaded = Dictionary(uniqueKeysWithValues: self.userUploadedPresets(forPeerId: peerId).map { ($0.id, $0) })
+        return self.favoriteFrameIds.compactMap { id in
+            uploaded[id] ?? self.builtInFramesById[id] ?? FullGramDiscordCosmeticsCatalog.shared.frame(id: id)
         }
-        let localIds = Set(local.map(\.id))
-        return local + discord.filter { !localIds.contains($0.id) }
     }
 
     private static let builtInFramesById: [String: FullGramAvatarFramePreset] = Dictionary(
@@ -637,6 +640,7 @@ public enum FullGramAvatarFrames {
         if strings.isEmpty {
             let file = "\(preset.fileName).png"
             let baseList = [
+                self.publishedFramesBaseURL + file,
                 self.workerFramesBaseURL + file + "?v=2",
                 self.rawBaseURL + file,
                 self.cdnBaseURL + file
@@ -1482,13 +1486,8 @@ public final class FullGramAnimatedImageDecoder {
         maxPixelSize: Int
     ) -> CGImage? {
         let safeMax = max(32, min(maxPixelSize, 1024))
-        // Inspect header dimensions first to block PNG/GIF decompression bombs before decoding pixels.
-        if let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] {
-            let pw = (props[kCGImagePropertyPixelWidth] as? Int) ?? 0
-            let ph = (props[kCGImagePropertyPixelHeight] as? Int) ?? 0
-            if pw > 8192 || ph > 8192 || Int64(pw) * Int64(ph) > 25_000_000 {
-                return nil
-            }
+        guard self.hasSafeDimensions(source: source, index: index) else {
+            return nil
         }
         let thumbOptions: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -1690,7 +1689,8 @@ public final class FullGramAnimatedImageDecoder {
             }
         }
 
-        self.performDownloadAttempt(urls: urls, dst: dst, completion: finishDownload)
+        let allowedURLs = urls.filter { FullGramAvatarFrames.isAllowedCustomFrameURL($0.absoluteString) }
+        self.performDownloadAttempt(urls: allowedURLs, dst: dst, completion: finishDownload)
     }
 
     private static func performDownloadAttempt(
@@ -1705,31 +1705,29 @@ public final class FullGramAnimatedImageDecoder {
         let rest = Array(urls.dropFirst())
         var req = URLRequest(url: first)
         req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
-        self.session.dataTask(with: req) { data, response, _ in
+        self.session.downloadTask(with: req) { file, response, _ in
             if let http = response as? HTTPURLResponse,
                http.statusCode == 200,
-               let data,
-               data.count > 128,
-               data.count <= 8 * 1024 * 1024 {
-                let isPNG = data.prefix(4) == Data([0x89, 0x50, 0x4E, 0x47])
-                let isGIF = data.prefix(3) == Data([0x47, 0x49, 0x46])
-                let isWEBP = data.count > 12 && data.prefix(4) == Data([0x52, 0x49, 0x46, 0x46])
-                let isJPG = data.prefix(2) == Data([0xFF, 0xD8])
-                if isPNG || isGIF || isWEBP || isJPG {
-                    do {
-                        try data.write(to: dst, options: .atomic)
-                        completion(true)
-                    } catch {
-                        completion(false)
-                    }
+               let url = http.url, FullGramAvatarFrames.isAllowedCustomFrameURL(url.absoluteString),
+               let file,
+               let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+               size > 128, size <= 8 * 1024 * 1024,
+               let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+               let type = CGImageSourceGetType(source),
+               ["public.png", "com.compuserve.gif", "org.webmproject.webp", "public.jpeg"].contains(type as String),
+               (1 ... 512).contains(CGImageSourceGetCount(source)),
+               Self.hasSafeDimensions(source: source, index: 0),
+               let data = try? Data(contentsOf: file, options: .mappedIfSafe) {
+                do {
+                    try data.write(to: dst, options: .atomic)
+                    completion(true)
+                    return
+                } catch {
+                    completion(false)
                     return
                 }
             }
-            if !rest.isEmpty {
-                self.performDownloadAttempt(urls: rest, dst: dst, completion: completion)
-            } else {
-                completion(false)
-            }
+            self.performDownloadAttempt(urls: rest, dst: dst, completion: completion)
         }.resume()
     }
 
@@ -1817,16 +1815,29 @@ public final class FullGramAnimatedImageDecoder {
         guard canvasWidth > 0, canvasHeight > 0, canvasWidth <= 4096, canvasHeight <= 4096, !frames.isEmpty else {
             return nil
         }
+        guard frames.allSatisfy({ frame in
+            frame.width > 0 && frame.height > 0
+                && frame.xOffset + frame.width <= canvasWidth && frame.yOffset + frame.height <= canvasHeight
+                && frame.disposeOp <= 2 && frame.blendOp <= 1
+        }) else {
+            return nil
+        }
         return APNGMetadata(canvasWidth: canvasWidth, canvasHeight: canvasHeight, frames: frames)
     }
 
+    private static func hasSafeDimensions(source: CGImageSource, index: Int) -> Bool {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              (1 ... 8192).contains(width), (1 ... 8192).contains(height) else {
+            return false
+        }
+        return width * height <= 25_000_000
+    }
+
     private static func decodeRawImage(source: CGImageSource, index: Int) -> CGImage? {
-        if let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] {
-            let pw = (props[kCGImagePropertyPixelWidth] as? Int) ?? 0
-            let ph = (props[kCGImagePropertyPixelHeight] as? Int) ?? 0
-            if pw > 8192 || ph > 8192 || Int64(pw) * Int64(ph) > 25_000_000 {
-                return nil
-            }
+        guard self.hasSafeDimensions(source: source, index: index) else {
+            return nil
         }
         let options: [CFString: Any] = [
             kCGImageSourceShouldCacheImmediately: true

@@ -12,15 +12,18 @@ import UndoUI
 
 // MARK: - Хаб: Кошелёк Gram, Звёзды, Подарки FullGram, Апгрейд NFT, Номера +888 и Юзернеймы
 
-private func fullGramSendGiftPayloadMessage(account: Account, peerId: EnginePeer.Id, payload: FullGramChatGiftPayload) {
+private func fullGramSendGiftPayloadMessage(account: Account, peerId: EnginePeer.Id, payload: FullGramChatGiftPayload, completion: ((Bool) -> Void)? = nil) {
     let (msgText, msgEntities) = payload.encodeMessageWithEntities()
-    let _ = enqueueMessages(
+    let _ = (enqueueMessages(
         account: account,
         peerId: peerId,
         messages: [
             .message(
                 text: msgText,
-                attributes: [TextEntitiesMessageAttribute(entities: msgEntities)],
+                attributes: [
+                    TextEntitiesMessageAttribute(entities: msgEntities),
+                    OutgoingContentInfoMessageAttribute(flags: [.disableLinkPreviews])
+                ],
                 inlineStickers: [:],
                 mediaReference: nil,
                 threadId: nil,
@@ -31,10 +34,14 @@ private func fullGramSendGiftPayloadMessage(account: Account, peerId: EnginePeer
                 bubbleUpEmojiOrStickersets: []
             )
         ]
-    ).startStandalone()
+    )
+    |> deliverOnMainQueue).startStandalone(next: { ids in
+        completion?(ids.contains { $0 != nil })
+    })
 }
 
 private final class FullGramEconomyHubArguments {
+    let activateWallet: () -> Void
     let grantGram: () -> Void
     let transferGram: () -> Void
     let grantStars: () -> Void
@@ -47,6 +54,7 @@ private final class FullGramEconomyHubArguments {
     let openTransactions: () -> Void
 
     init(
+        activateWallet: @escaping () -> Void,
         grantGram: @escaping () -> Void,
         transferGram: @escaping () -> Void,
         grantStars: @escaping () -> Void,
@@ -58,6 +66,7 @@ private final class FullGramEconomyHubArguments {
         openUsernames: @escaping () -> Void,
         openTransactions: @escaping () -> Void
     ) {
+        self.activateWallet = activateWallet
         self.grantGram = grantGram
         self.transferGram = transferGram
         self.grantStars = grantStars
@@ -73,6 +82,8 @@ private final class FullGramEconomyHubArguments {
 
 private enum FullGramEconomyHubEntry: ItemListNodeEntry {
     case walletHeader(String)
+    case activateWallet(String)
+    case walletInfo(String)
     case gramBalance(String, String)
     case grantGramAction(String)
     case transferGramAction(String)
@@ -94,7 +105,7 @@ private enum FullGramEconomyHubEntry: ItemListNodeEntry {
 
     var section: ItemListSectionId {
         switch self {
-        case .walletHeader, .gramBalance, .grantGramAction, .transferGramAction, .starsBalance, .grantStarsAction, .giftStarsAction, .grantToUserAction, .transactionsLink:
+        case .walletHeader, .activateWallet, .walletInfo, .gramBalance, .grantGramAction, .transferGramAction, .starsBalance, .grantStarsAction, .giftStarsAction, .grantToUserAction, .transactionsLink:
             return 0
         case .marketHeader, .giftMarketLink, .myGiftsLink, .marketInfo:
             return 1
@@ -106,6 +117,8 @@ private enum FullGramEconomyHubEntry: ItemListNodeEntry {
     var stableId: Int32 {
         switch self {
         case .walletHeader: return 0
+        case .activateWallet: return 9
+        case .walletInfo: return 10
         case .gramBalance: return 1
         case .grantGramAction: return 2
         case .transferGramAction: return 3
@@ -136,6 +149,8 @@ private enum FullGramEconomyHubEntry: ItemListNodeEntry {
             return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
         case let .gramBalance(title, value), let .starsBalance(title, value):
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: value, sectionId: self.section, style: .blocks, disclosureStyle: .none, action: {})
+        case let .activateWallet(title):
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: title, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: args.activateWallet)
         case let .grantGramAction(title):
             return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: title, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: args.grantGram)
         case let .transferGramAction(title):
@@ -156,7 +171,7 @@ private enum FullGramEconomyHubEntry: ItemListNodeEntry {
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: value, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: args.openNumbers)
         case let .usernamesLink(title, value):
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: value, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: args.openUsernames)
-        case let .marketInfo(text), let .fragmentInfo(text):
+        case let .marketInfo(text), let .fragmentInfo(text), let .walletInfo(text):
             return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
         }
     }
@@ -328,6 +343,7 @@ func fullGramPresentGrantEconomyMenu(
 public func fullGramEconomyHubController(context: AccountContext) -> ViewController {
     var pushImpl: ((ViewController) -> Void)?
     var presentNativeImpl: ((UIViewController) -> Void)?
+    var presentTransferPrompt: ((UIViewController) -> Void)?
 
     let changed = ValuePromise<Int>(0, ignoreRepeated: false)
     let version = Atomic<Int>(value: 0)
@@ -337,24 +353,29 @@ public func fullGramEconomyHubController(context: AccountContext) -> ViewControl
 
     let selfRawId = context.account.peerId.id._internalGetInt64Value()
     FullGramEconomy.shared.refreshCloudNow(selfPeerId: selfRawId) { _ in }
+    let walletAccountId = context.account.peerId.toInt64()
     let args = FullGramEconomyHubArguments(
+        activateWallet: {
+            FullGramEconomy.shared.activateDemoWallet(accountId: walletAccountId)
+        },
         grantGram: {
-            let alert = UIAlertController(title: "Кошелёк Gram / TON", message: "Введите баланс Gram/TON или обнулите кошелёк:", preferredStyle: .alert)
+            let balance = FullGramEconomy.shared.demoWallet(accountId: walletAccountId)?.gram ?? 0
+            let alert = UIAlertController(title: "Визуальный кошелёк Gram", message: "Установите визуальный остаток Gram.", preferredStyle: .alert)
             alert.addTextField { tf in
                 tf.keyboardType = .decimalPad
                 tf.placeholder = "Например: 5000"
-                tf.text = FullGramEconomy.shared.gramBalance > 0 ? String(format: "%.2f", FullGramEconomy.shared.gramBalance) : ""
+                tf.text = balance > 0 ? String(format: "%.2f", balance) : ""
             }
             alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
             alert.addAction(UIAlertAction(title: "Установить", style: .default) { [weak alert] _ in
                 let raw = (alert?.textFields?.first?.text ?? "").replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespacesAndNewlines)
-                if let val = Double(raw), val.isFinite, val >= 0, val <= 1e12 {
-                    FullGramEconomy.shared.setGramBalance(val)
+                if let val = Double(raw), val.isFinite, val >= 0, val <= 1_000_000_000 {
+                    FullGramEconomy.shared.setDemoBalance(accountId: walletAccountId, gram: val)
                 }
             })
-            if FullGramEconomy.shared.gramBalance > 0 {
-                alert.addAction(UIAlertAction(title: "Обнулить баланс TON", style: .destructive) { _ in
-                    FullGramEconomy.shared.setGramBalance(0.0, note: "Сброс баланса TON")
+            if balance > 0 {
+                alert.addAction(UIAlertAction(title: "Обнулить визуальный баланс Gram", style: .destructive) { _ in
+                    FullGramEconomy.shared.setDemoBalance(accountId: walletAccountId, gram: 0)
                 })
             }
             presentNativeImpl?(alert)
@@ -366,14 +387,13 @@ public func fullGramEconomyHubController(context: AccountContext) -> ViewControl
                 hasChatListSelector: true,
                 hasContactSelector: true,
                 hasGlobalSearch: true,
-                title: "Кому перевести TON / Gram?"
+                title: "Кому отправить визуальную карточку Gram?"
             ))
-            selector.peerSelected = { [weak selector] peer, _ in
-                selector?.dismiss()
+            selector.peerSelected = { peer, _ in
                 let peerTitle = peer.compactDisplayTitle
                 let alert = UIAlertController(
-                    title: "Перевести TON → \(peerTitle)",
-                    message: String(format: "Ваш баланс: %.2f TON\nСколько TON перевести?", FullGramEconomy.shared.gramBalance),
+                    title: "Визуальный Gram → \(peerTitle)",
+                    message: String(format: "Визуальный баланс: %.2f Gram\nСколько визуального Gram отправить?", (FullGramEconomy.shared.demoWallet(accountId: walletAccountId)?.gram ?? 0)),
                     preferredStyle: .alert
                 )
                 alert.addTextField { tf in
@@ -388,51 +408,53 @@ public func fullGramEconomyHubController(context: AccountContext) -> ViewControl
                     let rawAmt = (alert?.textFields?.first?.text ?? "").replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespacesAndNewlines)
                     let amt = Double(rawAmt) ?? 0.0
                     let comment = (alert?.textFields?.dropFirst().first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard amt.isFinite, amt > 0, amt <= 1e12 else { return }
-                    if FullGramEconomy.shared.transferGram(peerName: peerTitle, amount: amt) {
-                        FullGramAdmin.shared.performEconomyAction(
-                            actorPeerId: selfRawId,
-                            toPeerId: peer.id.id._internalGetInt64Value(),
-                            action: "transfer_gram",
-                            amount: amt
-                        )
+                    guard amt.isFinite, amt > 0, amt <= 1_000_000_000 else { return }
+                    if FullGramEconomy.shared.debitDemoWallet(accountId: walletAccountId, gram: amt) {
                         let payload = FullGramChatGiftPayload(
                             kind: .ton,
                             giftRecordId: UUID().uuidString,
-                            title: String(format: "%.2f TON", amt),
+                            title: String(format: "%.2f Gram", amt),
                             emoji: "💎",
                             tonAmount: amt,
-                            comment: comment,
+                            comment: String(decoding: comment.utf8.prefix(512), as: UTF8.self),
                             senderName: "FullGram"
                         )
-                        fullGramSendGiftPayloadMessage(account: context.account, peerId: peer.id, payload: payload)
+                        fullGramSendGiftPayloadMessage(account: context.account, peerId: peer.id, payload: payload) { queued in
+                            if !queued {
+                                FullGramEconomy.shared.refundDemoWalletDebit(accountId: walletAccountId, gram: amt)
+                                let alert = UIAlertController(title: "Карточка не отправлена", message: "Визуальный баланс восстановлен.", preferredStyle: .alert)
+                                alert.addAction(UIAlertAction(title: "OK", style: .default))
+                                presentNativeImpl?(alert)
+                            }
+                        }
                     } else {
-                        let err = UIAlertController(title: "Недостаточно TON", message: "Сначала пополните баланс Gram / TON в кошельке.", preferredStyle: .alert)
+                        let err = UIAlertController(title: "Недостаточно визуального Gram", message: "Пополните визуальный баланс Gram.", preferredStyle: .alert)
                         err.addAction(UIAlertAction(title: "OK", style: .default))
                         presentNativeImpl?(err)
                     }
                 })
-                presentNativeImpl?(alert)
+                presentTransferPrompt?(alert)
             }
             pushImpl?(selector)
         },
         grantStars: {
-            let alert = UIAlertController(title: "Звёзды Telegram (FullGram)", message: "Введите количество звёзд (★) для баланса:", preferredStyle: .alert)
+            let balance = FullGramEconomy.shared.demoWallet(accountId: walletAccountId)?.stars ?? 0
+            let alert = UIAlertController(title: "Визуальные звёзды FullGram", message: "Введите количество звёзд (★) для баланса:", preferredStyle: .alert)
             alert.addTextField { tf in
                 tf.keyboardType = .numberPad
                 tf.placeholder = "Например: 25000"
-                tf.text = FullGramEconomy.shared.starsBalance > 0 ? "\(FullGramEconomy.shared.starsBalance)" : ""
+                tf.text = balance > 0 ? String(balance) : ""
             }
             alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
             alert.addAction(UIAlertAction(title: "Выдать ★", style: .default) { [weak alert] _ in
                 let raw = (alert?.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 if let val = Int64(raw), val >= 0 {
-                    FullGramEconomy.shared.setStarsBalance(val)
+                    FullGramEconomy.shared.setDemoBalance(accountId: walletAccountId, stars: val)
                 }
             })
-            if FullGramEconomy.shared.starsBalance > 0 {
+            if balance > 0 {
                 alert.addAction(UIAlertAction(title: "Обнулить звёзды ★", style: .destructive) { _ in
-                    FullGramEconomy.shared.setStarsBalance(0, note: "Сброс баланса звёзд")
+                    FullGramEconomy.shared.setDemoBalance(accountId: walletAccountId, stars: 0)
                 })
             }
             presentNativeImpl?(alert)
@@ -444,14 +466,13 @@ public func fullGramEconomyHubController(context: AccountContext) -> ViewControl
                 hasChatListSelector: true,
                 hasContactSelector: true,
                 hasGlobalSearch: true,
-                title: "Кому подарить Звёзды?"
+                title: "Кому отправить визуальные звёзды?"
             ))
-            selector.peerSelected = { [weak selector] peer, _ in
-                selector?.dismiss()
+            selector.peerSelected = { peer, _ in
                 let peerTitle = peer.compactDisplayTitle
                 let alert = UIAlertController(
                     title: "Подарить ★ → \(peerTitle)",
-                    message: "Ваш баланс: \(FullGramEconomy.shared.starsBalance) ★\nСколько звёзд подарить?",
+                    message: "Ваш баланс: \((FullGramEconomy.shared.demoWallet(accountId: walletAccountId)?.stars ?? 0)) ★\nСколько звёзд подарить?",
                     preferredStyle: .alert
                 )
                 alert.addTextField { tf in
@@ -466,32 +487,33 @@ public func fullGramEconomyHubController(context: AccountContext) -> ViewControl
                     let amt = Int64((alert?.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
                     let comment = (alert?.textFields?.dropFirst().first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                     guard amt > 0 else { return }
-                    if FullGramEconomy.shared.giftStars(peerName: peerTitle, amount: amt) {
-                        FullGramAdmin.shared.performEconomyAction(
-                            actorPeerId: selfRawId,
-                            toPeerId: peer.id.id._internalGetInt64Value(),
-                            action: "transfer_stars",
-                            amount: Double(amt)
-                        )
+                    if FullGramEconomy.shared.debitDemoWallet(accountId: walletAccountId, stars: amt) {
                         let payload = FullGramChatGiftPayload(
                             kind: .stars,
                             giftRecordId: UUID().uuidString,
-                            title: "\(amt) Звёзд Telegram",
+                            title: "\(amt) визуальных звёзд",
                             emoji: "⭐️",
                             number: nil,
                             starsPrice: amt,
-                            comment: comment,
+                            comment: String(decoding: comment.utf8.prefix(512), as: UTF8.self),
                             canUpgrade: false,
                             senderName: "FullGram"
                         )
-                        fullGramSendGiftPayloadMessage(account: context.account, peerId: peer.id, payload: payload)
+                        fullGramSendGiftPayloadMessage(account: context.account, peerId: peer.id, payload: payload) { queued in
+                            if !queued {
+                                FullGramEconomy.shared.refundDemoWalletDebit(accountId: walletAccountId, stars: amt)
+                                let alert = UIAlertController(title: "Карточка не отправлена", message: "Визуальный баланс восстановлен.", preferredStyle: .alert)
+                                alert.addAction(UIAlertAction(title: "OK", style: .default))
+                                presentNativeImpl?(alert)
+                            }
+                        }
                     } else {
                         let err = UIAlertController(title: "Недостаточно звёзд", message: "Сначала выдайте звёзды на баланс в кошельке.", preferredStyle: .alert)
                         err.addAction(UIAlertAction(title: "OK", style: .default))
                         presentNativeImpl?(err)
                     }
                 })
-                presentNativeImpl?(alert)
+                presentTransferPrompt?(alert)
             }
             pushImpl?(selector)
         },
@@ -536,22 +558,25 @@ public func fullGramEconomyHubController(context: AccountContext) -> ViewControl
     |> deliverOnMainQueue
     |> map { presentationData, _ -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let eco = FullGramEconomy.shared
-        let gramStr = String(format: "%.2f TON", eco.gramBalance)
-        let starsStr = "\(eco.starsBalance) ★"
         let activeNumberStr = eco.activeCustomNumber?.number ?? "Нет"
         let activeUsernamesCount = eco.activeCustomUsernames.count
         let upgradesCount = eco.ownedGifts.filter { $0.canUpgradeToNFT && !$0.isUpgraded }.count
         let isPrivileged = fullGramCanOpenAdmin(context: context) || fullGramIsSelfSponsorPlus(context: context)
 
-        var entries: [FullGramEconomyHubEntry] = [
-            .walletHeader("КОШЕЛЁК GRAM И ЗВЁЗДЫ (FULLGRAM)"),
-            .gramBalance("Баланс Gram / TON", gramStr),
-            .grantGramAction("Настроить / сбросить баланс Gram…"),
-            .transferGramAction("Перевести TON / Gram пользователю…"),
-            .starsBalance("Баланс Звёзд Telegram", starsStr),
-            .grantStarsAction("Настроить / сбросить баланс ★…"),
-            .giftStarsAction("Подарить звёзды другу или себе…")
-        ]
+        var entries: [FullGramEconomyHubEntry] = [.walletHeader("ВИЗУАЛЬНЫЙ КОШЕЛЁК FULLGRAM")]
+        if let wallet = eco.demoWallet(accountId: walletAccountId) {
+            entries.append(contentsOf: [
+                .gramBalance("Визуальный Gram", String(format: "%.2f Gram", wallet.gram)),
+                .grantGramAction("Настроить визуальный баланс Gram…"),
+                .transferGramAction("Отправить карточку Gram…"),
+                .starsBalance("Визуальные звёзды", "\(wallet.stars) ★"),
+                .grantStarsAction("Настроить визуальный баланс звёзд…"),
+                .giftStarsAction("Отправить карточку звёзд…")
+            ])
+        } else {
+            entries.append(.activateWallet("Активировать визуальный кошелёк"))
+        }
+        entries.append(.walletInfo("Баланс и карточки используются только для оформления. Карточка в чате не зачисляет деньги или звёзды получателю."))
         if isPrivileged {
             entries.append(.grantToUserAction("Выдать Gram / ★ / @username / +888 пользователю…"))
         }
@@ -592,6 +617,14 @@ public func fullGramEconomyHubController(context: AccountContext) -> ViewControl
             pop.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1.0, height: 1.0)
         }
         controller?.present(vc, animated: true)
+    }
+    presentTransferPrompt = { [weak controller] prompt in
+        guard let controller,
+              let navigation = controller.navigationController as? NavigationController,
+              let index = navigation.viewControllers.firstIndex(where: { $0 === controller }) else { return }
+        navigation.setViewControllers(Array(navigation.viewControllers.prefix(through: index)), animated: true) {
+            presentNativeImpl?(prompt)
+        }
     }
     return controller
 }

@@ -1863,7 +1863,7 @@ private enum FullGramChatsToggle: Int32 {
     case hideFastShare = 6
     case horizonLockVideoMessages = 7
     case autoRevealSpoilers = 8
-    case deletePaperAnimation = 9
+    case swipeToBookmark = 9
 }
 
 private struct FullGramChatsCategoryArguments {
@@ -2073,7 +2073,6 @@ private func fullGramLanguageDisplayName(code: String, isRussian: Bool) -> Strin
 
 func fullGramChatsCategoryController(context: AccountContext) -> ViewController {
     var pushControllerImpl: ((ViewController) -> Void)?
-    var presentControllerImpl: ((ViewController) -> Void)?
     let store = context.account.network.fullGramGhostMode
     let extrasChanged = ValuePromise<Int>(0, ignoreRepeated: false)
     let extrasVersion = Atomic<Int>(value: 0)
@@ -2115,32 +2114,21 @@ func fullGramChatsCategoryController(context: AccountContext) -> ViewController 
             pushControllerImpl?(fullGramAutoResponderController(context: context))
         },
         pickDeleteAnimation: {
-            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-            let ru = presentationData.strings.baseLanguageCode.hasPrefix("ru")
-            let sheet = ActionSheetController(presentationData: presentationData)
-            let items: [ActionSheetItem] = FullGramExtras.DeleteAnimationStyle.allCases.map { style in
-                ActionSheetButtonItem(title: style.title(russian: ru), color: .accent, action: { [weak sheet] in
-                    sheet?.dismissAnimated()
-                    FullGramExtras.shared.deleteAnimationStyle = style
-                })
-            }
-            sheet.setItemGroups([
-                ActionSheetItemGroup(items: items),
-                ActionSheetItemGroup(items: [
-                    ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak sheet] in
-                        sheet?.dismissAnimated()
-                    })
-                ])
-            ])
-            presentControllerImpl?(sheet)
+            let isRussian = context.sharedContext.currentPresentationData.with { $0.strings.baseLanguageCode.hasPrefix("ru") }
+            pushControllerImpl?(FullGramHostedViewController(context: context, title: isRussian ? "Эффекты удаления" : "Deletion Effects", makeContent: { _ in
+                FullGramDeletionEffectsViewController(isRussian: isRussian)
+            }))
         },
         toggle: { option, value in
             switch option {
             case .autoRevealSpoilers:
                 FullGramExtras.shared.autoRevealSpoilers = value
                 return
-            case .deletePaperAnimation:
-                FullGramExtras.shared.deletePaperAnimation = value
+            case .swipeToBookmark:
+                if value {
+                    FullGramExtras.shared.quickBookmarksEnabled = true
+                }
+                FullGramExtras.shared.swipeToBookmarkEnabled = value
                 return
             default:
                 break
@@ -2161,7 +2149,7 @@ func fullGramChatsCategoryController(context: AccountContext) -> ViewController 
                     settings.interface.hideFastShare = value
                 case .horizonLockVideoMessages:
                     settings.interface.horizonLockVideoMessages = value
-                case .autoRevealSpoilers, .deletePaperAnimation:
+                case .autoRevealSpoilers, .swipeToBookmark:
                     break
                 }
             }
@@ -2204,7 +2192,8 @@ func fullGramChatsCategoryController(context: AccountContext) -> ViewController 
             .toggle(.hideFastShare, t("Скрыть кнопку быстрого репоста", "Hide fast share button"), ui.hideFastShare),
             .toggle(.horizonLockVideoMessages, t("Фиксация горизонта в видеокружках", "Horizon lock in video messages"), ui.horizonLockVideoMessages),
             .toggle(.autoRevealSpoilers, t("Автораскрытие спойлеров", "Auto-reveal spoilers"), FullGramExtras.shared.autoRevealSpoilers),
-            .deleteAnimationStyle(t("Анимация удаления сообщений", "Message delete animation"), FullGramExtras.shared.deleteAnimationStyle.title(russian: isRussian)),
+            .toggle(.swipeToBookmark, t("Свайп в закладки вместо ответа", "Swipe to bookmark instead of replying"), FullGramExtras.shared.swipeToBookmarkEnabled && FullGramExtras.shared.quickBookmarksEnabled),
+            .deleteAnimationStyle(t("Эффекты удаления", "Deletion Effects"), FullGramExtras.shared.deleteAnimationStyle.title(russian: isRussian)),
             .optionsInfo(t(
                 "Настройки мгновенно применяются ко всем открытым чатам.",
                 "Settings take effect immediately in chats."
@@ -2234,10 +2223,176 @@ func fullGramChatsCategoryController(context: AccountContext) -> ViewController 
     pushControllerImpl = { [weak controller] c in
         controller?.push(c)
     }
-    presentControllerImpl = { [weak controller] c in
-        controller?.present(c, in: .window(.root))
-    }
     return controller
+}
+
+private final class FullGramDeletionEffectsViewController: UIViewController {
+    private let isRussian: Bool
+    private let extras = FullGramExtras.shared
+    private let preview = UIView()
+    private let singleButton = UIButton(type: .system)
+    private let batchButton = UIButton(type: .system)
+    private var previewOverlay: UIView?
+    private var previewsBatch = false
+
+    init(isRussian: Bool) {
+        self.isRussian = isRussian
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func t(_ russian: String, _ english: String) -> String {
+        self.isRussian ? russian : english
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        self.view.backgroundColor = .systemGroupedBackground
+        let scrollView = UIScrollView()
+        let stack = UIStackView()
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical
+        stack.spacing = 12
+        self.view.addSubview(scrollView)
+        scrollView.addSubview(stack)
+        NSLayoutConstraint.activate([
+            scrollView.topAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.bottomAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: self.view.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: self.view.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 16),
+            stack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -16),
+            stack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor, constant: -16),
+            stack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -32)
+        ])
+
+        self.preview.backgroundColor = .secondarySystemGroupedBackground
+        self.preview.layer.cornerRadius = 20
+        self.preview.clipsToBounds = true
+        self.preview.heightAnchor.constraint(equalToConstant: 244).isActive = true
+        stack.addArrangedSubview(self.preview)
+
+        let selectors = UIStackView(arrangedSubviews: [self.singleButton, self.batchButton])
+        selectors.axis = .vertical
+        self.singleButton.addTarget(self, action: #selector(self.pickSingle), for: .touchUpInside)
+        self.batchButton.addTarget(self, action: #selector(self.pickBatch), for: .touchUpInside)
+        stack.addArrangedSubview(selectors)
+
+        let speed = UISegmentedControl(items: [self.t("Медленно", "Slow"), self.t("Обычно", "Normal"), self.t("Быстро", "Fast")])
+        speed.selectedSegmentIndex = self.extras.deleteAnimationSpeed
+        speed.addTarget(self, action: #selector(self.updateSpeed(_:)), for: .valueChanged)
+        let strength = UISegmentedControl(items: [self.t("Мягкая", "Soft"), self.t("Средняя", "Medium"), self.t("Сильная", "Strong")])
+        strength.selectedSegmentIndex = self.extras.deleteAnimationStrength
+        strength.addTarget(self, action: #selector(self.updateStrength(_:)), for: .valueChanged)
+        for (title, control) in [(self.t("Скорость", "Speed"), speed), (self.t("Сила эффекта", "Intensity"), strength)] {
+            let label = UILabel()
+            label.text = title
+            label.font = .preferredFont(forTextStyle: .headline)
+            stack.addArrangedSubview(label)
+            stack.addArrangedSubview(control)
+        }
+
+        let replay = UIButton(type: .system)
+        replay.setTitle(self.t("Повторить предпросмотр", "Replay Preview"), for: .normal)
+        replay.addTarget(self, action: #selector(self.playPreview), for: .touchUpInside)
+        stack.addArrangedSubview(replay)
+        self.updateTitles()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        self.playPreview()
+    }
+
+    private func updateTitles() {
+        let single = self.extras.deleteAnimationStyle.title(russian: self.isRussian)
+        let batch = self.extras.batchDeleteAnimationStyle?.title(russian: self.isRussian) ?? self.t("Как у одного", "Same as single")
+        self.singleButton.setTitle(self.t("Одно сообщение — ", "Single message — ") + single, for: .normal)
+        self.batchButton.setTitle(self.t("Несколько сообщений — ", "Multiple messages — ") + batch, for: .normal)
+    }
+
+    @objc private func pickSingle() { self.pickStyle(batch: false) }
+    @objc private func pickBatch() { self.pickStyle(batch: true) }
+
+    private func pickStyle(batch: Bool) {
+        let alert = UIAlertController(title: batch ? self.t("Несколько сообщений", "Multiple Messages") : self.t("Одно сообщение", "Single Message"), message: nil, preferredStyle: .actionSheet)
+        func addChoice(_ title: String, style: FullGramExtras.DeleteAnimationStyle?) {
+            alert.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
+                guard let self else { return }
+                if batch {
+                    self.extras.batchDeleteAnimationStyle = style
+                } else if let style {
+                    self.extras.deleteAnimationStyle = style
+                }
+                self.previewsBatch = batch
+                self.updateTitles()
+                self.playPreview()
+            })
+        }
+        if batch {
+            addChoice(self.t("Как у одного", "Same as single"), style: nil)
+        }
+        for style in FullGramExtras.DeleteAnimationStyle.allCases {
+            addChoice(style.title(russian: self.isRussian), style: style)
+        }
+        alert.addAction(UIAlertAction(title: self.t("Отмена", "Cancel"), style: .cancel))
+        let source = batch ? self.batchButton : self.singleButton
+        alert.popoverPresentationController?.sourceView = source
+        alert.popoverPresentationController?.sourceRect = source.bounds
+        self.present(alert, animated: true)
+    }
+
+    @objc private func updateSpeed(_ sender: UISegmentedControl) {
+        self.extras.deleteAnimationSpeed = sender.selectedSegmentIndex
+        self.playPreview()
+    }
+
+    @objc private func updateStrength(_ sender: UISegmentedControl) {
+        self.extras.deleteAnimationStrength = sender.selectedSegmentIndex
+        self.playPreview()
+    }
+
+    @objc private func playPreview() {
+        self.previewOverlay?.removeFromSuperview()
+        let overlay = UIView(frame: self.preview.bounds)
+        guard overlay.bounds.width > 0.0 else { return }
+        overlay.isUserInteractionEnabled = false
+        self.preview.addSubview(overlay)
+        self.previewOverlay = overlay
+
+        let style = self.previewsBatch ? (self.extras.batchDeleteAnimationStyle ?? self.extras.deleteAnimationStyle) : self.extras.deleteAnimationStyle
+        let count = self.previewsBatch ? 3 : 1
+        var snapshots: [(view: UIView, frameInHost: CGRect)] = []
+        for index in 0 ..< count {
+            let width = min(192.0, overlay.bounds.width - 32.0)
+            guard width > 0.0 else { return }
+            let frame = CGRect(x: index % 2 == 0 ? 16.0 : overlay.bounds.width - width - 16.0, y: 22.0 + CGFloat(index) * 44.0, width: width, height: 38.0)
+            let sample = UILabel(frame: CGRect(origin: .zero, size: frame.size))
+            sample.backgroundColor = index % 2 == 0 ? .systemBlue : .systemIndigo
+            sample.textColor = .white
+            sample.textAlignment = .center
+            sample.text = self.t("Пример сообщения", "Sample message")
+            sample.layer.cornerRadius = 14
+            sample.clipsToBounds = true
+            let image = UIGraphicsImageRenderer(size: frame.size).image { ctx in
+                sample.layer.render(in: ctx.cgContext)
+            }
+            snapshots.append((view: UIImageView(image: image), frameInHost: frame))
+        }
+        FullGramPaperTrashAnimator.animateDelete(snapshots: snapshots, in: overlay, styleRaw: style.rawValue, speed: self.extras.deleteAnimationSpeed, strength: self.extras.deleteAnimationStrength)
+        if style == .none {
+            let label = UILabel(frame: overlay.bounds.insetBy(dx: 20, dy: 20))
+            label.textAlignment = .center
+            label.textColor = .secondaryLabel
+            label.text = self.t("Без эффекта", "No effect")
+            overlay.addSubview(label)
+        }
+    }
 }
 
 private enum FullGramMediaToggle: Int32 {
@@ -3126,8 +3281,6 @@ private enum FullGramSendingToggle: Int32 {
     case translateBeforeSend = 3
     case audioTrimSpliceBeforeSend = 4
     case renameFileBeforeSend = 5
-    case confirmSendBeforePosting = 6
-    case confirmSendForAllChats = 7
     case autoCropScreenshots = 8
     case chooseVideoNoteCoverBeforeSend = 9
     case editForwardedBeforeSend = 10
@@ -3156,7 +3309,7 @@ private enum FullGramSendingEntry: ItemListNodeEntry {
         switch self {
         case .textHeader, .toggle(.quickFormattingBar, _, _), .toggle(.antiCaps, _, _), .toggle(.translateBeforeSend, _, _), .translateLanguage:
             return 0
-        case .mediaHeader, .toggle(.audioTrimSpliceBeforeSend, _, _), .toggle(.renameFileBeforeSend, _, _), .toggle(.autoCropScreenshots, _, _), .toggle(.chooseVideoNoteCoverBeforeSend, _, _), .toggle(.editForwardedBeforeSend, _, _), .toggle(.confirmSendBeforePosting, _, _), .toggle(.confirmSendForAllChats, _, _):
+        case .mediaHeader, .toggle(.audioTrimSpliceBeforeSend, _, _), .toggle(.renameFileBeforeSend, _, _), .toggle(.autoCropScreenshots, _, _), .toggle(.chooseVideoNoteCoverBeforeSend, _, _), .toggle(.editForwardedBeforeSend, _, _):
             return 1
         case .queueHeader, .toggle(.smartTransferQueue, _, _), .toggle(.autoResumeDownloadsOnReconnect, _, _), .openAudioStudio, .openTransferQueue, .info:
             return 2
@@ -3187,10 +3340,6 @@ private enum FullGramSendingEntry: ItemListNodeEntry {
             return 24
         case .toggle(.editForwardedBeforeSend, _, _):
             return 25
-        case .toggle(.confirmSendBeforePosting, _, _):
-            return 26
-        case .toggle(.confirmSendForAllChats, _, _):
-            return 27
         case .queueHeader:
             return 40
         case .toggle(.smartTransferQueue, _, _):
@@ -3299,10 +3448,6 @@ public func fullGramSendingController(context: AccountContext) -> ViewController
                 FullGramExtras.shared.audioTrimSpliceBeforeSend = value
             case .renameFileBeforeSend:
                 FullGramExtras.shared.renameFileBeforeSend = value
-            case .confirmSendBeforePosting:
-                FullGramExtras.shared.confirmSendBeforePosting = value
-            case .confirmSendForAllChats:
-                FullGramExtras.shared.confirmSendForAllChats = value
             case .autoCropScreenshots:
                 FullGramExtras.shared.autoCropScreenshots = value
             case .chooseVideoNoteCoverBeforeSend:
@@ -3375,17 +3520,12 @@ public func fullGramSendingController(context: AccountContext) -> ViewController
             ))
         }
 
-        entries.append(.mediaHeader(t("МЕДИА И ПОДТВЕРЖДЕНИЕ", "MEDIA & CONFIRMATION")))
+        entries.append(.mediaHeader(t("МЕДИА", "MEDIA")))
         entries.append(.toggle(.audioTrimSpliceBeforeSend, t("Нарезка и склейка аудио перед отправкой", "Audio trim & splice before sending"), extras.audioTrimSpliceBeforeSend))
         entries.append(.toggle(.renameFileBeforeSend, t("Переименовывать файл перед отправкой", "Rename file before sending"), extras.renameFileBeforeSend))
         entries.append(.toggle(.autoCropScreenshots, t("Автообрезка скриншотов (убрать статус-бар)", "Auto-crop screenshots (remove status bar)"), extras.autoCropScreenshots))
         entries.append(.toggle(.chooseVideoNoteCoverBeforeSend, t("Выбор кадра-обложки кружка", "Choose cover frame for video notes"), extras.chooseVideoNoteCoverBeforeSend))
         entries.append(.toggle(.editForwardedBeforeSend, t("Правка текста перед пересылкой", "Edit forwarded text before sending"), extras.editForwardedBeforeSend))
-        entries.append(.toggle(.confirmSendBeforePosting, t("Запрос перед отправкой («Вы точно хотите…»)", "Confirm before sending prompt"), extras.confirmSendBeforePosting))
-        if extras.confirmSendBeforePosting {
-            entries.append(.toggle(.confirmSendForAllChats, t("Спрашивать во всех чатах (не только выбранных)", "Confirm in all chats (not only selected)"), extras.confirmSendForAllChats))
-        }
-
         let pendingCount = FullGramTransferQueue.shared.currentItems().filter { $0.status != .completed }.count
         let queueBadge = pendingCount > 0 ? "\(pendingCount)" : FullGramTransferQueue.shared.connectionKind
         entries.append(.queueHeader(t("ОЧЕРЕДЬ И ИНСТРУМЕНТЫ", "QUEUE & TOOLS")))
@@ -4156,7 +4296,6 @@ private struct FullGramAppearanceCategoryArguments {
     let openDesign: () -> Void
     let openIcons: () -> Void
     let openFrames: () -> Void
-    let openNicknames: () -> Void
     let toggleNFTBubbles: (Bool) -> Void
     let openDebugSettings: () -> Void
 }
@@ -4167,14 +4306,13 @@ private enum FullGramAppearanceCategoryEntry: ItemListNodeEntry {
     case design(String)
     case icons(String)
     case frames(String, String)
-    case nicknames(String, String)
     case nftBubblesToggle(Bool)
     case debugSettings(String)
 
     var section: ItemListSectionId {
         switch self {
         case .fonts, .themes, .design, .icons: return 0
-        case .frames, .nicknames: return 1
+        case .frames: return 1
         case .nftBubblesToggle, .debugSettings: return 2
         }
     }
@@ -4186,7 +4324,6 @@ private enum FullGramAppearanceCategoryEntry: ItemListNodeEntry {
         case .design: return 2
         case .icons: return 3
         case .frames: return 10
-        case .nicknames: return 11
         case .nftBubblesToggle: return 20
         case .debugSettings: return 21
         }
@@ -4209,8 +4346,6 @@ private enum FullGramAppearanceCategoryEntry: ItemListNodeEntry {
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: FullGramSettingsIcons.symbol("app.badge.fill", color: UIColor(rgb: 0xFF9500)), title: title, label: "", sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: args.openIcons)
         case let .frames(title, label):
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: FullGramSettingsIcons.symbol("person.crop.circle.dashed", color: UIColor(rgb: 0x34C759)), title: title, label: label, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: args.openFrames)
-        case let .nicknames(title, label):
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: FullGramSettingsIcons.symbol("signature", color: UIColor(rgb: 0xAF52DE)), title: title, label: label, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: args.openNicknames)
         case let .nftBubblesToggle(value):
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Пузыри NFT в профиле (Profile V2)", value: value, sectionId: self.section, style: .blocks, updated: args.toggleNFTBubbles)
         case let .debugSettings(title):
@@ -4237,7 +4372,6 @@ public func fullGramAppearanceCategoryController(context: AccountContext) -> Vie
         openDesign: { pushImpl?(fullGramDesignController(context: context)) },
         openIcons: { pushImpl?(fullGramAppIconsController(context: context)) },
         openFrames: { pushImpl?(fullGramAvatarFramesController(context: context)) },
-        openNicknames: { pushImpl?(fullGramNicknameStyleController(context: context)) },
         toggleNFTBubbles: { value in FullGramExtras.shared.profileNFTBubbles = value },
         openDebugSettings: {
             if let debugVC = context.sharedContext.makeDebugSettingsController(context: context) {
@@ -4250,14 +4384,12 @@ public func fullGramAppearanceCategoryController(context: AccountContext) -> Vie
     |> deliverOnMainQueue
     |> map { presentationData, _ -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let frameLabel = FullGramAvatarFrames.selectedFrameId(forPeerId: selfPeerId, selfPeerId: selfPeerId) != nil ? "Вкл." : "Выкл."
-        let nickLabel = FullGramNicknameStyle.statusSummary(forPeerId: selfPeerId, selfPeerId: selfPeerId)
         let entries: [FullGramAppearanceCategoryEntry] = [
             .fonts("Шрифты"),
             .themes("Темы"),
             .design("Дизайн"),
             .icons("Иконки приложения"),
-            .frames("Анимированные рамки", frameLabel),
-            .nicknames("Стили ников", nickLabel),
+            .frames("Рамки и подсветка ника", frameLabel),
             .nftBubblesToggle(FullGramExtras.shared.profileNFTBubbles),
             .debugSettings("Спец. настройки (Profile V2 / Debug)")
         ]
@@ -4414,7 +4546,6 @@ private struct FullGramOtherCategoryArguments {
     let openAppearance: () -> Void
     let openGeneral: () -> Void
     let openWork: () -> Void
-    let openSmartFeatures: () -> Void
     let openPowerSaving: () -> Void
     let openAIAssistant: () -> Void
     let openBadges: () -> Void
@@ -4429,7 +4560,6 @@ private enum FullGramOtherCategoryEntry: ItemListNodeEntry {
     case appearanceLink(String)
     case generalLink(String)
     case workLink(String, String)
-    case smartFeaturesLink(String, String)
     case powerSavingLink(String, String)
     case aiAssistantLink(String, String)
     case badgesLink(String, String)
@@ -4441,7 +4571,7 @@ private enum FullGramOtherCategoryEntry: ItemListNodeEntry {
     var section: ItemListSectionId {
         switch self {
         case .localPremium, .localPremiumInfo: return 0
-        case .chatsLink, .appearanceLink, .generalLink, .workLink, .smartFeaturesLink, .powerSavingLink, .aiAssistantLink, .badgesLink: return 1
+        case .chatsLink, .appearanceLink, .generalLink, .workLink, .powerSavingLink, .aiAssistantLink, .badgesLink: return 1
         case .backupHeader, .exportBackup, .importBackup, .backupInfo: return 2
         }
     }
@@ -4454,7 +4584,6 @@ private enum FullGramOtherCategoryEntry: ItemListNodeEntry {
         case .appearanceLink: return 9
         case .generalLink: return 10
         case .workLink: return 11
-        case .smartFeaturesLink: return 13
         case .powerSavingLink: return 14
         case .aiAssistantLink: return 15
         case .badgesLink: return 16
@@ -4487,9 +4616,6 @@ private enum FullGramOtherCategoryEntry: ItemListNodeEntry {
         case let .workLink(title, value):
             let icon = FullGramSettingsIcons.symbol("briefcase.fill", color: UIColor(rgb: 0x007AFF)) ?? PresentationResourcesSettings.dataAndStorage
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: icon, title: title, label: value, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: args.openWork)
-        case let .smartFeaturesLink(title, value):
-            let icon = FullGramSettingsIcons.symbol("wand.and.stars", color: UIColor(rgb: 0xAF52DE)) ?? PresentationResourcesSettings.stickers
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: icon, title: title, label: value, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: args.openSmartFeatures)
         case let .powerSavingLink(title, value):
             let icon = FullGramSettingsIcons.symbol("bolt.batteryblock.fill", color: UIColor(rgb: 0x34c759)) ?? PresentationResourcesSettings.powerSaving
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: icon, title: title, label: value, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: args.openPowerSaving)
@@ -4553,9 +4679,6 @@ func fullGramOtherCategoryController(context: AccountContext) -> ViewController 
         },
         openWork: {
             pushImpl?(fullGramWorkController(context: context))
-        },
-        openSmartFeatures: {
-            pushImpl?(fullGramSmartFeaturesController(context: context))
         },
         openPowerSaving: {
             pushImpl?(fullGramPowerSavingController(context: context))
@@ -4629,16 +4752,13 @@ func fullGramOtherCategoryController(context: AccountContext) -> ViewController 
         let aiStatus = FullGramAIStore.shared.hasConfiguredKey ? FullGramAIStore.shared.provider.title : "Не настроен"
         let badgesStatus = FullGramBadges.shared.isEnabled ? "\(FullGramBadges.shared.totalCount)" : "Выкл."
         let powerStatus = FullGramPowerSaving.profile().mode.title
-        let workCount = FullGramExtras.shared.confirmSendPeerIds.count
-        let workStatus = workCount > 0 ? "\(workCount) чат." : "Открыть"
         var entries: [FullGramOtherCategoryEntry] = [
             .localPremium(FullGramExtras.shared.localPremium),
             .localPremiumInfo("Открывает клиентские возможности Telegram Premium только на этом устройстве (без серверного эмодзи-статуса)."),
             .chatsLink("Чаты"),
             .appearanceLink("Оформление"),
             .generalLink("Прочее"),
-            .workLink("Работа", workStatus),
-            .smartFeaturesLink("10 умных функций FullGram", "10"),
+            .workLink("Для работы", ""),
             .powerSavingLink("Энергосбережение", powerStatus),
             .aiAssistantLink("ИИ Ассистент и свой агент", aiStatus)
         ]

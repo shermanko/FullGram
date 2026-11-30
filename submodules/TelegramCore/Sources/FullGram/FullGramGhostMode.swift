@@ -1760,19 +1760,30 @@ public final class FullGramExtras: @unchecked Sendable {
         set { setBool("quickBookmarksEnabled", newValue) }
     }
 
+    public var swipeToBookmarkEnabled: Bool {
+        get { bool("swipeToBookmarkEnabled", default: false) }
+        set { setBool("swipeToBookmarkEnabled", newValue) }
+    }
+
     public struct FullGramBookmark: Codable, Equatable, Sendable {
         public let id: String
         public let peerId: Int64
         public let peerTitle: String
         public let text: String
         public let timestamp: Int32
+        public var folder: String?
+        public let accountId: Int64?
+        public let messageId: Int32?
 
-        public init(id: String = UUID().uuidString, peerId: Int64, peerTitle: String, text: String, timestamp: Int32 = Int32(Date().timeIntervalSince1970)) {
+        public init(id: String = UUID().uuidString, peerId: Int64, peerTitle: String, text: String, folder: String? = nil, accountId: Int64? = nil, messageId: Int32? = nil, timestamp: Int32 = Int32(Date().timeIntervalSince1970)) {
             self.id = id
             self.peerId = peerId
             self.peerTitle = peerTitle
             self.text = text
             self.timestamp = timestamp
+            self.folder = folder
+            self.accountId = accountId
+            self.messageId = messageId
         }
     }
 
@@ -1792,12 +1803,41 @@ public final class FullGramExtras: @unchecked Sendable {
         }
     }
 
-    public func addBookmark(peerId: Int64, peerTitle: String, text: String) {
+    public func addBookmark(peerId: Int64, peerTitle: String, text: String, folder: String? = nil, accountId: Int64? = nil, messageId: Int32? = nil) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         var list = self.bookmarks
-        list.removeAll { $0.peerId == peerId && $0.text == trimmed }
-        list.insert(FullGramBookmark(peerId: peerId, peerTitle: peerTitle, text: trimmed), at: 0)
+        if list.contains(where: {
+            $0.accountId == accountId && $0.peerId == peerId && $0.messageId == messageId && (messageId != nil || $0.text == trimmed)
+        }) {
+            return
+        }
+        list.insert(FullGramBookmark(peerId: peerId, peerTitle: peerTitle, text: trimmed, folder: folder, accountId: accountId, messageId: messageId), at: 0)
+        self.bookmarks = list
+    }
+
+    public func bookmarkFolders(accountId: Int64) -> [String] {
+        self.defaults.stringArray(forKey: self.prefix + "bookmarkFolders.\(accountId)") ?? []
+    }
+
+    @discardableResult
+    public func addBookmarkFolder(_ title: String, accountId: Int64) -> String? {
+        let name = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
+        guard !name.isEmpty else { return nil }
+        var folders = self.bookmarkFolders(accountId: accountId)
+        if let existing = folders.first(where: { $0.localizedCaseInsensitiveCompare(name) == .orderedSame }) {
+            return existing
+        }
+        folders.append(name)
+        self.defaults.set(folders, forKey: self.prefix + "bookmarkFolders.\(accountId)")
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: "bookmarks")
+        return name
+    }
+
+    public func moveBookmark(id: String, to folder: String?) {
+        var list = self.bookmarks
+        guard let index = list.firstIndex(where: { $0.id == id }) else { return }
+        list[index].folder = folder
         self.bookmarks = list
     }
 
@@ -1940,19 +1980,19 @@ public final class FullGramExtras: @unchecked Sendable {
     }
 
     public enum DeleteAnimationStyle: Int, CaseIterable, Sendable {
-        case none = 0
         case paperTrash = 1
         case particles = 2
         case blackHole = 3
         case explosion = 4
+        case none = 0
 
         public func title(russian: Bool) -> String {
             switch self {
-            case .none: return russian ? "Выкл." : "Off"
-            case .paperTrash: return russian ? "Бумага в мусорку" : "Paper trash"
-            case .particles: return russian ? "Частицы (пыль)" : "Particles"
-            case .blackHole: return russian ? "Чёрная дыра" : "Black hole"
+            case .paperTrash: return russian ? "В корзину" : "Into the Bin"
+            case .particles: return russian ? "Пепел" : "Ash"
+            case .blackHole: return russian ? "Чёрная дыра" : "Black Hole"
             case .explosion: return russian ? "Взрыв" : "Explosion"
+            case .none: return russian ? "Без эффекта" : "No Effect"
             }
         }
     }
@@ -1993,6 +2033,21 @@ public final class FullGramExtras: @unchecked Sendable {
     public var lastAutoCacheCleanTimestamp: TimeInterval {
         get { self.defaults.double(forKey: self.prefix + "lastAutoCacheCleanTimestamp") }
         set { self.defaults.set(newValue, forKey: self.prefix + "lastAutoCacheCleanTimestamp") }
+    }
+
+    public var batchDeleteAnimationStyle: DeleteAnimationStyle? {
+        get { DeleteAnimationStyle(rawValue: int("batchDeleteAnimationStyle", default: -1)) }
+        set { setInt("batchDeleteAnimationStyle", newValue?.rawValue ?? -1) }
+    }
+
+    public var deleteAnimationSpeed: Int {
+        get { min(2, max(0, int("deleteAnimationSpeed", default: 1))) }
+        set { setInt("deleteAnimationSpeed", min(2, max(0, newValue))) }
+    }
+
+    public var deleteAnimationStrength: Int {
+        get { min(2, max(0, int("deleteAnimationStrength", default: 1))) }
+        set { setInt("deleteAnimationStrength", min(2, max(0, newValue))) }
     }
 
     public var deleteAnimationStyle: DeleteAnimationStyle {

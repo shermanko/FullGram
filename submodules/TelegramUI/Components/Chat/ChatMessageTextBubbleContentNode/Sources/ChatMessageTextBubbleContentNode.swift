@@ -2332,12 +2332,12 @@ private final class FullGramChatGiftCardView: UIView {
             }
         case .stars:
             serviceText = incoming && !isSelfChat
-                ? (ru ? "\(sender) подарил(а) вам Звёзды" : "\(sender) gifted you Stars")
-                : (ru ? "Вы отправили Звёзды Telegram" : "You gifted Telegram Stars")
+                ? (ru ? "\(sender) отправил(а) визуальные звёзды" : "\(sender) sent visual Stars")
+                : (ru ? "Вы отправили визуальные звёзды" : "You sent visual Stars")
         case .ton:
             serviceText = incoming && !isSelfChat
-                ? (ru ? "\(sender) перевёл(а) вам TON" : "\(sender) sent you TON")
-                : (ru ? "Вы отправили TON" : "You sent TON")
+                ? (ru ? "\(sender) отправил(а) визуальный Gram" : "\(sender) sent visual Gram")
+                : (ru ? "Вы отправили визуальный Gram" : "You sent visual Gram")
         case .number:
             serviceText = incoming && !isSelfChat
                 ? (ru ? "\(sender) передал(а) вам анонимный номер" : "\(sender) transferred an anonymous number")
@@ -2418,14 +2418,14 @@ private final class FullGramChatGiftCardView: UIView {
             )
         case .stars:
             self.titleLabel.text = ru ? "\(payload.starsPrice) Звёзд" : "\(payload.starsPrice) Stars"
-            self.subtitleLabel.text = ru ? "Подарочные Звёзды Telegram" : "Telegram Gift Stars"
-            ribbonText = "STARS"
+            self.subtitleLabel.text = ru ? "Визуальная карточка FullGram" : "FullGram visual card"
+            ribbonText = "VISUAL"
             self.actionButton.setTitle(ru ? "Просмотреть" : "View", for: .normal)
         case .ton:
             let amt = String(format: "%.2f", payload.tonAmount ?? 0.0)
-            self.titleLabel.text = "\(amt) TON"
-            self.subtitleLabel.text = ru ? "Перевод в кошелёк FullGram" : "FullGram Wallet Transfer"
-            ribbonText = "TON"
+            self.titleLabel.text = "\(amt) Gram"
+            self.subtitleLabel.text = ru ? "Визуальная карточка FullGram" : "FullGram visual card"
+            ribbonText = "VISUAL"
             self.actionButton.setTitle(ru ? "Открыть кошелёк" : "Open Wallet", for: .normal)
         case .number:
             self.titleLabel.text = payload.title

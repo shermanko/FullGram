@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import ObjectiveC
 import Display
+import TelegramCore
 
 /// Interactive chat screenshot editor shown after taking a screenshot in a chat.
 /// Allows redacting / blurring messages or text, changing background backdrop, and sharing or saving.
@@ -54,10 +55,28 @@ final class FullGramScreenshotEditorController: UIViewController {
 
     required init?(coder: NSCoder) { return nil }
 
+    fileprivate static func brandConfiguration(title: String) -> UIButton.Configuration {
+        var config = UIButton.Configuration.filled()
+        config.title = title
+        config.baseForegroundColor = .white
+        config.baseBackgroundColor = UIColor(rgb: 0x494C52)
+        config.cornerStyle = .capsule
+        config.imagePadding = 6.0
+        config.contentInsets = NSDirectionalEdgeInsets(top: 6.0, leading: 11.0, bottom: 6.0, trailing: 11.0)
+        if let image = UIImage(named: "FullGramStatusMark") {
+            let size = CGSize(width: 16.0, height: 16.0)
+            config.image = UIGraphicsImageRenderer(size: size).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }.withRenderingMode(.alwaysOriginal)
+        }
+        return config
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         self.view.backgroundColor = UIColor(rgb: 0x0B0C10)
-        self.title = "Редактор скриншота"
+        self.title = "FullGram"
+        let brand = UIButton(configuration: Self.brandConfiguration(title: "FullGram"))
+        brand.isUserInteractionEnabled = false
+        self.navigationItem.titleView = brand
 
         self.navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Закрыть", style: .plain, target: self, action: #selector(self.closeTapped))
         self.navigationItem.rightBarButtonItem = UIBarButtonItem(title: "Поделиться", style: .plain, target: self, action: #selector(self.shareTapped))
@@ -335,6 +354,13 @@ enum FullGramScreenshotPrompt {
                       hostView.bounds.height > 0.0 else {
                     return
                 }
+                if let chat = controller as? ChatControllerImpl {
+                    guard chat.chatLocation.peerId?.namespace != Namespaces.Peer.SecretChat,
+                          !chat.presentationInterfaceState.copyProtectionEnabled else { return }
+                }
+                for banner in hostView.subviews where banner is FullGramScreenshotBannerButton {
+                    banner.removeFromSuperview()
+                }
                 let renderer = UIGraphicsImageRenderer(bounds: hostView.bounds)
                 let snap = renderer.image { _ in
                     hostView.drawHierarchy(in: hostView.bounds, afterScreenUpdates: false)
@@ -358,29 +384,23 @@ enum FullGramScreenshotPrompt {
             sub.removeFromSuperview()
         }
         let pill = FullGramScreenshotBannerButton(type: .system)
-        pill.setTitle("  ✂️ Редактировать скриншот  ", for: .normal)
-        pill.titleLabel?.font = .systemFont(ofSize: 14.0, weight: .semibold)
-        pill.setTitleColor(.white, for: .normal)
-        pill.backgroundColor = UIColor(rgb: 0x1C1C1E).withAlphaComponent(0.92)
-        pill.layer.cornerRadius = 20.0
-        pill.layer.borderWidth = 0.75
-        pill.layer.borderColor = UIColor(white: 1.0, alpha: 0.22).cgColor
+        pill.configuration = FullGramScreenshotEditorController.brandConfiguration(title: "FullGram · Скриншот")
+        pill.accessibilityHint = "Открывает редактор скриншота"
         pill.layer.shadowColor = UIColor.black.cgColor
         pill.layer.shadowOpacity = 0.35
         pill.layer.shadowRadius = 10.0
         pill.layer.shadowOffset = CGSize(width: 0.0, height: 4.0)
         pill.sizeToFit()
-        let w = max(210.0, pill.bounds.width + 16.0)
-        let h: CGFloat = 40.0
-        let safeBottom = hostView.safeAreaInsets.bottom
+        let w = min(hostView.bounds.width - 24.0, max(164.0, pill.bounds.width))
+        let h: CGFloat = 36.0
         pill.frame = CGRect(
             x: (hostView.bounds.width - w) * 0.5,
-            y: hostView.bounds.height - safeBottom - 108.0,
+            y: hostView.safeAreaInsets.top + 8.0,
             width: w,
             height: h
         )
         pill.alpha = 0.0
-        pill.transform = CGAffineTransform(translationX: 0.0, y: 18.0)
+        pill.transform = CGAffineTransform(translationX: 0.0, y: -8.0)
 
         pill.onTap = { [weak pill, weak controller] in
             pill?.removeFromSuperview()
@@ -402,7 +422,7 @@ enum FullGramScreenshotPrompt {
             guard let pill, pill.superview != nil else { return }
             UIView.animate(withDuration: 0.22, animations: {
                 pill.alpha = 0.0
-                pill.transform = CGAffineTransform(translationX: 0.0, y: 14.0)
+                pill.transform = CGAffineTransform(translationX: 0.0, y: -8.0)
             }, completion: { _ in
                 pill.removeFromSuperview()
             })

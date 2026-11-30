@@ -3935,6 +3935,23 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     return .none
                 }
                 
+                let bookmarks = FullGramExtras.shared
+                if bookmarks.quickBookmarksEnabled, bookmarks.swipeToBookmarkEnabled,
+                   message.id.namespace == Namespaces.Message.Cloud,
+                   message.id.peerId.namespace != Namespaces.Peer.SecretChat,
+                   !strongSelf.presentationInterfaceState.copyProtectionEnabled, !message.isCopyProtected() {
+                    let isRussian = strongSelf.presentationData.strings.baseLanguageCode.hasPrefix("ru")
+                    let chatName = message.peers[message.id.peerId].map { EnginePeer($0).compactDisplayTitle } ?? (isRussian ? "Чат" : "Chat")
+                    let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let bookmarkText = text.isEmpty ? (isRussian ? "Медиасообщение" : "Media message") : text
+                    let messageId = message.id
+                    return .bookmark { [weak self] in
+                        guard let self else { return }
+                        bookmarks.addBookmark(peerId: messageId.peerId.toInt64(), peerTitle: chatName, text: bookmarkText, accountId: self.context.account.peerId.toInt64(), messageId: messageId.id)
+                        self.present(UndoOverlayController(presentationData: self.presentationData, content: .succeed(text: isRussian ? "Сохранено в закладки" : "Saved to bookmarks", timeout: 2.0, customUndoText: nil), elevatedLayout: false, action: { _ in false }), in: .current)
+                    }
+                }
+
                 if canReplyInChat(strongSelf.presentationInterfaceState, accountPeerId: strongSelf.context.account.peerId) {
                     return .reply
                 } else if let channel = message.peers[message.id.peerId] as? TelegramChannel, case .broadcast = channel.info {
@@ -9653,6 +9670,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             case .file: confirmPromptText = "Вы точно хотите отправить файл?"
             case .text: confirmPromptText = "Вы точно хотите отправить сообщение?"
             }
+            let originalThreadId = self.chatLocation.threadId
+            weak var confirmationAlert: ViewController?
             let alert = textAlertController(
                 context: self.context,
                 updatedPresentationData: self.updatedPresentationData,
@@ -9661,19 +9680,24 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 actions: [
                     TextAlertAction(type: .genericAction, title: self.presentationData.strings.Common_Cancel, action: {}),
                     TextAlertAction(type: .defaultAction, title: "Отправить", action: { [weak self] in
-                        self?.sendMessages(
-                            messages,
-                            media: media,
-                            postpone: postpone,
-                            commit: commit,
-                            presentSchedulePickerInOverlay: presentSchedulePickerInOverlay,
-                            fullGramConfirmed: true,
-                            fullGramRenamed: true,
-                            fullGramAudioEdited: true
-                        )
+                        confirmationAlert?.dismiss(completion: { [weak self] in
+                            guard let self, self.chatLocation.peerId == peerId,
+                                  self.chatLocation.threadId == originalThreadId else { return }
+                            self.sendMessages(
+                                messages,
+                                media: media,
+                                postpone: postpone,
+                                commit: commit,
+                                presentSchedulePickerInOverlay: presentSchedulePickerInOverlay,
+                                fullGramConfirmed: true,
+                                fullGramRenamed: true,
+                                fullGramAudioEdited: true
+                            )
+                        })
                     })
                 ]
             )
+            confirmationAlert = alert
             self.present(alert, in: .window(.root))
             return
         }
@@ -9746,7 +9770,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             } else {
                 self.presentScheduleTimePicker(style: media ? .media : .default, dismissByTapOutside: false, presentInOverlay: presentSchedulePickerInOverlay, completion: { [weak self] result in
                     if let strongSelf = self {
-                        strongSelf.sendMessages(strongSelf.transformEnqueueMessages(messages, silentPosting: result.silentPosting, scheduleTime: result.time, repeatPeriod: result.repeatPeriod, postpone: postpone), commit: true)
+                        strongSelf.sendMessages(strongSelf.transformEnqueueMessages(messages, silentPosting: result.silentPosting, scheduleTime: result.time, repeatPeriod: result.repeatPeriod, postpone: postpone), commit: true, fullGramConfirmed: true, fullGramRenamed: true, fullGramAudioEdited: true)
                     }
                 })
             }

@@ -50,6 +50,7 @@ public struct ChatInterfacePollActionState: Equatable {
 public enum ChatControllerInteractionSwipeAction {
     case none
     case reply
+    case bookmark(() -> Void)
 }
 
 public enum ChatControllerInteractionReaction {

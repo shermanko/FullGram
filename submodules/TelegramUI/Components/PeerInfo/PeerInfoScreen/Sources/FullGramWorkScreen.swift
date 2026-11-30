@@ -31,6 +31,7 @@ private final class FullGramWorkArguments {
     let addChat: () -> Void
     let removeChat: (Int64) -> Void
     let clearChats: () -> Void
+    let openBookmarks: () -> Void
     let openLocalFile: () -> Void
 
     init(
@@ -38,12 +39,14 @@ private final class FullGramWorkArguments {
         addChat: @escaping () -> Void,
         removeChat: @escaping (Int64) -> Void,
         clearChats: @escaping () -> Void,
+        openBookmarks: @escaping () -> Void,
         openLocalFile: @escaping () -> Void
     ) {
         self.toggle = toggle
         self.addChat = addChat
         self.removeChat = removeChat
         self.clearChats = clearChats
+        self.openBookmarks = openBookmarks
         self.openLocalFile = openLocalFile
     }
 }
@@ -64,6 +67,7 @@ private enum FullGramWorkEntry: ItemListNodeEntry {
     case fileToggle(FullGramWorkToggleOption, String, Bool)
     case openLocalFile(String)
     case filesInfo(String)
+    case bookmarks(String)
 
     var section: ItemListSectionId {
         switch self {
@@ -71,7 +75,7 @@ private enum FullGramWorkEntry: ItemListNodeEntry {
             return 0
         case .kindsHeader, .kindToggle, .kindsInfo:
             return 1
-        case .filesHeader, .fileToggle, .openLocalFile, .filesInfo:
+        case .filesHeader, .fileToggle, .openLocalFile, .filesInfo, .bookmarks:
             return 2
         }
     }
@@ -91,6 +95,7 @@ private enum FullGramWorkEntry: ItemListNodeEntry {
         case let .fileToggle(opt, _, _): return 600 + opt.rawValue
         case .openLocalFile: return 650
         case .filesInfo: return 651
+        case .bookmarks: return 652
         }
     }
 
@@ -111,6 +116,8 @@ private enum FullGramWorkEntry: ItemListNodeEntry {
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: label, sectionId: self.section, style: .blocks, disclosureStyle: .none, action: { args.removeChat(peerId) })
         case let .clearChats(title):
             return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: title, kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: args.clearChats)
+        case let .bookmarks(title):
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: "", sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: args.openBookmarks)
         case let .openLocalFile(title):
             return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: title, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: args.openLocalFile)
         case let .confirmInfo(text), let .kindsInfo(text), let .filesInfo(text):
@@ -182,6 +189,7 @@ public func fullGramWorkController(context: AccountContext) -> ViewController {
         clearChats: {
             FullGramExtras.shared.clearConfirmSendChats()
         },
+        openBookmarks: { pushImpl?(fullGramBookmarksController(context: context)) },
         openLocalFile: {
             var types: [UTType] = [.pdf, .zip, .data, .item]
             if let rar = UTType(filenameExtension: "rar") { types.append(rar) }
@@ -254,7 +262,8 @@ public func fullGramWorkController(context: AccountContext) -> ViewController {
             .fileToggle(.docViewer, "Просмотр документов (DOCX, XLSX, PDF)", e.builtInDocumentViewer),
             .fileToggle(.renameFile, "Переименование файла перед отправкой", e.renameFileBeforeSend),
             .openLocalFile("Открыть архив или документ с устройства…"),
-            .filesInfo("ZIP и RAR открываются сразу по заголовкам без ожидания полной загрузки всего файла. DOCX, XLSX и PDF поддерживают поиск по тексту.")
+            .filesInfo("ZIP и RAR открываются сразу по заголовкам без ожидания полной загрузки всего файла. DOCX, XLSX и PDF поддерживают поиск по тексту."),
+            .bookmarks("Закладки FullGram")
         ])
 
         let data = ItemListPresentationData(presentationData)
@@ -278,209 +287,69 @@ public func fullGramWorkController(context: AccountContext) -> ViewController {
     return controller
 }
 
-// MARK: - 10 Умных функций FullGram + Быстрые закладки
-
-private enum FullGramSmartFeatureOption: Int32, CaseIterable {
-    case focusMode = 1
-    case cleanLinks = 2
-    case disableSwipeBack = 3
-    case autoLayoutFix = 4
-    case turboVoiceSpeed = 5
-    case charCounter = 6
-    case smartTypography = 7
-    case incognitoLinks = 8
-    case confirmVideoCalls = 9
-    case quickBookmarks = 10
-
-    var title: String {
-        switch self {
-        case .focusMode: return "1. Режим фокуса (скрывать бейджи)"
-        case .cleanLinks: return "2. Очистка ссылок от UTM-трекеров"
-        case .disableSwipeBack: return "3. Защита от случайного свайпа назад"
-        case .autoLayoutFix: return "4. Авто-раскладка (!! или .fix в сообщении)"
-        case .turboVoiceSpeed: return "5. Турбо-ускорение голосовых (до 3×)"
-        case .charCounter: return "6. Счётчик символов при наборе"
-        case .smartTypography: return "7. Умная типографика (-- → —, ... → …)"
-        case .incognitoLinks: return "8. Режим инкогнито для ссылок"
-        case .confirmVideoCalls: return "9. Подтверждение видеозвонков и экрана"
-        case .quickBookmarks: return "10. Быстрые локальные закладки"
-        }
-    }
+private enum FullGramBookmarkCommand: Int, Equatable {
+    case search
+    case folders
+    case addNote
 }
 
-private final class FullGramSmartFeaturesArguments {
-    let toggle: (FullGramSmartFeatureOption, Bool) -> Void
-    let openBookmarks: () -> Void
-    init(toggle: @escaping (FullGramSmartFeatureOption, Bool) -> Void, openBookmarks: @escaping () -> Void) {
-        self.toggle = toggle
-        self.openBookmarks = openBookmarks
-    }
+private struct FullGramBookmarkFilter: Equatable {
+    var query = ""
+    var folder: String?
 }
 
-private enum FullGramSmartFeaturesEntry: ItemListNodeEntry {
-    case header(String)
-    case toggle(FullGramSmartFeatureOption, Bool)
-    case bookmarksLink(String, String)
-    case footer(String)
-
-    var section: ItemListSectionId {
-        switch self {
-        case .bookmarksLink, .footer: return 1
-        default: return 0
-        }
-    }
-
-    var stableId: Int32 {
-        switch self {
-        case .header: return 0
-        case let .toggle(opt, _): return opt.rawValue
-        case .bookmarksLink: return 50
-        case .footer: return 51
-        }
-    }
-
-    static func < (lhs: FullGramSmartFeaturesEntry, rhs: FullGramSmartFeaturesEntry) -> Bool {
-        return lhs.stableId < rhs.stableId
-    }
-
-    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
-        let args = arguments as! FullGramSmartFeaturesArguments
-        switch self {
-        case let .header(text):
-            return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
-        case let .toggle(opt, value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: opt.title, value: value, sectionId: self.section, style: .blocks, updated: { args.toggle(opt, $0) })
-        case let .bookmarksLink(title, label):
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: label, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: args.openBookmarks)
-        case let .footer(text):
-            return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
-        }
-    }
-}
-
-public func fullGramSmartFeaturesController(context: AccountContext) -> ViewController {
-    var pushImpl: ((ViewController) -> Void)?
-    let changed = ValuePromise<Int>(0, ignoreRepeated: false)
-    let version = Atomic<Int>(value: 0)
-    let observer = NotificationCenter.default.addObserver(forName: FullGramExtras.didChangeNotification, object: nil, queue: .main) { _ in
-        changed.set(version.modify { $0 + 1 })
-    }
-
-    let args = FullGramSmartFeaturesArguments(
-        toggle: { opt, value in
-            let e = FullGramExtras.shared
-            switch opt {
-            case .focusMode: e.focusModeHideBadges = value
-            case .cleanLinks: e.autoCleanCopiedLinks = value
-            case .disableSwipeBack: e.disableEdgeSwipeBackInChat = value
-            case .autoLayoutFix: e.autoLayoutFixCommand = value
-            case .turboVoiceSpeed: e.turboVoiceSpeedEnabled = value
-            case .charCounter: e.showComposeCharCounter = value
-            case .smartTypography: e.smartTypographyEnabled = value
-            case .incognitoLinks: e.incognitoLinkOpening = value
-            case .confirmVideoCalls: e.confirmScreenShareAndVideoCalls = value
-            case .quickBookmarks: e.quickBookmarksEnabled = value
-            }
-        },
-        openBookmarks: {
-            pushImpl?(fullGramBookmarksController(context: context))
-        }
-    )
-
-    let signal = combineLatest(context.sharedContext.presentationData, changed.get())
-    |> deliverOnMainQueue
-    |> map { presentationData, _ -> (ItemListControllerState, (ItemListNodeState, Any)) in
-        let e = FullGramExtras.shared
-        let pairs: [(FullGramSmartFeatureOption, Bool)] = [
-            (.focusMode, e.focusModeHideBadges),
-            (.cleanLinks, e.autoCleanCopiedLinks),
-            (.disableSwipeBack, e.disableEdgeSwipeBackInChat),
-            (.autoLayoutFix, e.autoLayoutFixCommand),
-            (.turboVoiceSpeed, e.turboVoiceSpeedEnabled),
-            (.charCounter, e.showComposeCharCounter),
-            (.smartTypography, e.smartTypographyEnabled),
-            (.incognitoLinks, e.incognitoLinkOpening),
-            (.confirmVideoCalls, e.confirmScreenShareAndVideoCalls),
-            (.quickBookmarks, e.quickBookmarksEnabled)
-        ]
-        var entries: [FullGramSmartFeaturesEntry] = [.header("10 УМНЫХ ФУНКЦИЙ FULLGRAM")]
-        for (opt, val) in pairs {
-            entries.append(.toggle(opt, val))
-        }
-        entries.append(.bookmarksLink("Сохранённые закладки FullGram", "\(e.bookmarks.count)"))
-        entries.append(.footer("• Авто-раскладка: начните сообщение с «!!» (например: !!ghbdtn) — текст автоматически переведётся перед отправкой.\n• Очистка ссылок удаляет utm_*, fbclid, gclid, yclid, si.\n• Умная типографика заменяет -- на тире —, <<>> на «», ... на …"))
-
-        let data = ItemListPresentationData(presentationData)
-        let state = ItemListControllerState(
-            presentationData: data,
-            title: .text("Умные функции"),
-            leftNavigationButton: nil,
-            rightNavigationButton: nil,
-            backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back)
-        )
-        let listState = ItemListNodeState(presentationData: data, entries: entries, style: .blocks, animateChanges: false)
-        return (state, (listState, args))
-    }
-    |> afterDisposed {
-        NotificationCenter.default.removeObserver(observer)
-    }
-
-    let controller = ItemListController(context: context, state: signal)
-    pushImpl = { [weak controller] c in controller?.push(c) }
-    return controller
-}
-
-private final class FullGramBookmarksArguments {
-    let addBookmark: () -> Void
+private struct FullGramBookmarksArguments {
+    let command: (FullGramBookmarkCommand) -> Void
     let tapBookmark: (FullGramExtras.FullGramBookmark) -> Void
-    let clearAll: () -> Void
-    init(
-        addBookmark: @escaping () -> Void,
-        tapBookmark: @escaping (FullGramExtras.FullGramBookmark) -> Void,
-        clearAll: @escaping () -> Void
-    ) {
-        self.addBookmark = addBookmark
-        self.tapBookmark = tapBookmark
-        self.clearAll = clearAll
-    }
+    let clear: () -> Void
 }
 
 private enum FullGramBookmarksEntry: ItemListNodeEntry {
-    case add(String)
-    case item(Int32, FullGramExtras.FullGramBookmark)
-    case clear(String)
+    case command(FullGramBookmarkCommand, String, String)
+    case item(Int, FullGramExtras.FullGramBookmark)
     case empty(String)
+    case clear(String)
 
     var section: ItemListSectionId {
         switch self {
-        case .add: return 0
+        case .command: return 0
         case .item, .empty: return 1
         case .clear: return 2
         }
     }
 
-    var stableId: Int32 {
+    var stableId: String {
         switch self {
-        case .add: return 0
-        case let .item(idx, _): return 10 + idx
-        case .empty: return 999
-        case .clear: return 1000
+        case let .command(command, _, _): return "command-\(command.rawValue)"
+        case let .item(_, bookmark): return bookmark.id
+        case .empty: return "empty"
+        case .clear: return "clear"
+        }
+    }
+
+    private var order: Int {
+        switch self {
+        case let .command(command, _, _): return command.rawValue
+        case let .item(index, _): return 10 + index
+        case .empty: return 1000
+        case .clear: return 1001
         }
     }
 
     static func < (lhs: FullGramBookmarksEntry, rhs: FullGramBookmarksEntry) -> Bool {
-        return lhs.stableId < rhs.stableId
+        lhs.order < rhs.order
     }
 
     func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
         let args = arguments as! FullGramBookmarksArguments
         switch self {
-        case let .add(title):
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: title, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: args.addBookmark)
-        case let .item(_, bm):
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: bm.text, label: bm.peerTitle, sectionId: self.section, style: .blocks, disclosureStyle: .none, action: { args.tapBookmark(bm) })
+        case let .command(command, title, detail):
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: detail, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: { args.command(command) })
+        case let .item(_, bookmark):
+            let detail = bookmark.folder.map { bookmark.peerTitle + " · " + $0 } ?? bookmark.peerTitle
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: bookmark.text, label: detail, sectionId: self.section, style: .blocks, disclosureStyle: .none, action: { args.tapBookmark(bookmark) })
         case let .clear(title):
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: title, kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: args.clearAll)
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: title, kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: args.clear)
         case let .empty(text):
             return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
         }
@@ -488,60 +357,131 @@ private enum FullGramBookmarksEntry: ItemListNodeEntry {
 }
 
 public func fullGramBookmarksController(context: AccountContext) -> ViewController {
-    var presentNativeImpl: ((UIViewController) -> Void)?
+    var presentNative: ((UIViewController) -> Void)?
+    var openMessage: ((FullGramExtras.FullGramBookmark) -> Void)?
+    let extras = FullGramExtras.shared
+    let accountId = context.account.peerId.toInt64()
+    let isRussian = context.sharedContext.currentPresentationData.with { $0.strings.baseLanguageCode.hasPrefix("ru") }
+    func t(_ russian: String, _ english: String) -> String { isRussian ? russian : english }
+
+    let filter = ValuePromise(FullGramBookmarkFilter(), ignoreRepeated: true)
+    let currentFilter = Atomic(value: FullGramBookmarkFilter())
+    func updateFilter(_ update: (inout FullGramBookmarkFilter) -> Void) {
+        filter.set(currentFilter.modify { value in
+            var value = value
+            update(&value)
+            return value
+        })
+    }
     let changed = ValuePromise<Int>(0, ignoreRepeated: false)
     let version = Atomic<Int>(value: 0)
     let observer = NotificationCenter.default.addObserver(forName: FullGramExtras.didChangeNotification, object: nil, queue: .main) { _ in
         changed.set(version.modify { $0 + 1 })
     }
 
-    let args = FullGramBookmarksArguments(
-        addBookmark: {
-            let alert = UIAlertController(title: "Новая закладка", message: "Введите заметку или важную фразу для быстрого доступа:", preferredStyle: .alert)
-            alert.addTextField { tf in
-                tf.placeholder = "Текст закладки…"
+    func prompt(_ title: String, initial: String = "", button: String, completion: @escaping (String) -> Void) {
+        let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
+        alert.addTextField { field in
+            field.text = initial
+            field.clearButtonMode = .whileEditing
+        }
+        alert.addAction(UIAlertAction(title: t("Отмена", "Cancel"), style: .cancel))
+        alert.addAction(UIAlertAction(title: button, style: .default) { [weak alert] _ in
+            completion(alert?.textFields?.first?.text ?? "")
+        })
+        presentNative?(alert)
+    }
+
+    func pickFolder(_ title: String, allTitle: String, completion: @escaping (String?) -> Void) {
+        let alert = UIAlertController(title: title, message: nil, preferredStyle: .actionSheet)
+        alert.addAction(UIAlertAction(title: allTitle, style: .default) { _ in completion(nil) })
+        for name in extras.bookmarkFolders(accountId: accountId).sorted(by: { $0.localizedStandardCompare($1) == .orderedAscending }) {
+            alert.addAction(UIAlertAction(title: name, style: .default) { _ in completion(name) })
+        }
+        alert.addAction(UIAlertAction(title: t("Создать папку…", "New Folder…"), style: .default) { _ in
+            prompt(t("Название папки", "Folder Name"), button: t("Создать", "Create")) { name in
+                if let folder = extras.addBookmarkFolder(name, accountId: accountId) {
+                    completion(folder)
+                }
             }
-            alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
-            alert.addAction(UIAlertAction(title: "Сохранить", style: .default) { [weak alert] _ in
-                let text = alert?.textFields?.first?.text ?? ""
-                FullGramExtras.shared.addBookmark(peerId: context.account.peerId.toInt64(), peerTitle: "Заметка", text: text)
-            })
-            presentNativeImpl?(alert)
+        })
+        alert.addAction(UIAlertAction(title: t("Отмена", "Cancel"), style: .cancel))
+        presentNative?(alert)
+    }
+
+    let args = FullGramBookmarksArguments(
+        command: { command in
+            switch command {
+            case .search:
+                prompt(t("Поиск закладок", "Search Bookmarks"), initial: currentFilter.with { $0.query }, button: t("Найти", "Search")) { query in
+                    updateFilter { $0.query = query.trimmingCharacters(in: .whitespacesAndNewlines) }
+                }
+            case .folders:
+                pickFolder(t("Папки", "Folders"), allTitle: t("Все закладки", "All Bookmarks")) { folder in
+                    updateFilter { $0.folder = folder }
+                }
+            case .addNote:
+                prompt(t("Новая заметка", "New Note"), button: t("Сохранить", "Save")) { text in
+                    extras.addBookmark(peerId: accountId, peerTitle: t("Заметка", "Note"), text: text, folder: currentFilter.with { $0.folder }, accountId: accountId)
+                }
+            }
         },
-        tapBookmark: { bm in
-            let sheet = UIAlertController(title: bm.peerTitle, message: bm.text, preferredStyle: .actionSheet)
-            sheet.addAction(UIAlertAction(title: "Скопировать", style: .default) { _ in
-                UIPasteboard.general.string = bm.text
+        tapBookmark: { bookmark in
+            let sheet = UIAlertController(title: bookmark.peerTitle, message: bookmark.text, preferredStyle: .actionSheet)
+            if bookmark.messageId != nil {
+                sheet.addAction(UIAlertAction(title: t("Открыть сообщение", "Open Message"), style: .default) { _ in openMessage?(bookmark) })
+            }
+            sheet.addAction(UIAlertAction(title: t("Переместить в папку…", "Move to Folder…"), style: .default) { _ in
+                pickFolder(t("Переместить в папку", "Move to Folder"), allTitle: t("Без папки", "No Folder")) { folder in
+                    extras.moveBookmark(id: bookmark.id, to: folder)
+                }
             })
-            sheet.addAction(UIAlertAction(title: "Удалить", style: .destructive) { _ in
-                FullGramExtras.shared.removeBookmark(id: bm.id)
+            sheet.addAction(UIAlertAction(title: t("Скопировать", "Copy"), style: .default) { _ in
+                UIPasteboard.general.string = bookmark.text
             })
-            sheet.addAction(UIAlertAction(title: "Отмена", style: .cancel))
-            presentNativeImpl?(sheet)
+            sheet.addAction(UIAlertAction(title: t("Удалить", "Delete"), style: .destructive) { _ in
+                extras.removeBookmark(id: bookmark.id)
+            })
+            sheet.addAction(UIAlertAction(title: t("Отмена", "Cancel"), style: .cancel))
+            presentNative?(sheet)
         },
-        clearAll: {
-            FullGramExtras.shared.clearBookmarks()
+        clear: {
+            let alert = UIAlertController(title: t("Удалить все закладки?", "Delete all bookmarks?"), message: nil, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: t("Отмена", "Cancel"), style: .cancel))
+            alert.addAction(UIAlertAction(title: t("Удалить", "Delete"), style: .destructive) { _ in
+                extras.bookmarks = extras.bookmarks.filter { $0.accountId != nil && $0.accountId != accountId }
+            })
+            presentNative?(alert)
         }
     )
 
-    let signal = combineLatest(context.sharedContext.presentationData, changed.get())
+    let signal = combineLatest(context.sharedContext.presentationData, changed.get(), filter.get())
     |> deliverOnMainQueue
-    |> map { presentationData, _ -> (ItemListControllerState, (ItemListNodeState, Any)) in
-        let list = FullGramExtras.shared.bookmarks
-        var entries: [FullGramBookmarksEntry] = [.add("Добавить быструю заметку…")]
-        if list.isEmpty {
-            entries.append(.empty("Закладок пока нет. Вы можете сохранять заметки здесь или из меню сообщения."))
-        } else {
-            for (idx, bm) in list.enumerated() {
-                entries.append(.item(Int32(idx), bm))
-            }
-            entries.append(.clear("Очистить все закладки"))
+    |> map { presentationData, _, filter -> (ItemListControllerState, (ItemListNodeState, Any)) in
+        let all = extras.bookmarks.filter { $0.accountId == nil || $0.accountId == accountId }
+        let visible = all.filter { bookmark in
+            (filter.folder == nil || filter.folder == bookmark.folder)
+                && (filter.query.isEmpty || [bookmark.text, bookmark.peerTitle, bookmark.folder ?? ""].contains { $0.localizedCaseInsensitiveContains(filter.query) })
+        }
+        var entries: [FullGramBookmarksEntry] = [
+            .command(.search, t("Поиск", "Search"), filter.query),
+            .command(.folders, t("Папки", "Folders"), filter.folder ?? t("Все", "All")),
+            .command(.addNote, t("Добавить заметку", "Add Note"), "")
+        ]
+        if visible.isEmpty {
+            entries.append(.empty(t("Здесь пока нет закладок.", "No bookmarks here yet.")))
+        }
+        for (index, bookmark) in visible.enumerated() {
+            entries.append(.item(index, bookmark))
+        }
+        if !all.isEmpty && filter.query.isEmpty && filter.folder == nil {
+            entries.append(.clear(t("Очистить все закладки", "Clear All Bookmarks")))
         }
 
         let data = ItemListPresentationData(presentationData)
         let state = ItemListControllerState(
             presentationData: data,
-            title: .text("Закладки FullGram"),
+            title: .text(t("Закладки FullGram", "FullGram Bookmarks")),
             leftNavigationButton: nil,
             rightNavigationButton: nil,
             backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back)
@@ -554,12 +494,21 @@ public func fullGramBookmarksController(context: AccountContext) -> ViewControll
     }
 
     let controller = ItemListController(context: context, state: signal)
-    presentNativeImpl = { [weak controller] vc in
+    presentNative = { [weak controller] vc in
         if let pop = vc.popoverPresentationController, let view = controller?.view {
             pop.sourceView = view
             pop.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1.0, height: 1.0)
         }
         controller?.present(vc, animated: true)
+    }
+    openMessage = { [weak controller] bookmark in
+        guard let messageId = bookmark.messageId else { return }
+        let id = EngineMessage.Id(peerId: EnginePeer.Id(bookmark.peerId), namespace: Namespaces.Message.Cloud, id: messageId)
+        let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: id.peerId))
+        |> deliverOnMainQueue).start(next: { [weak controller] peer in
+            guard let peer, let navigation = controller?.navigationController as? NavigationController else { return }
+            context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigation, context: context, chatLocation: .peer(peer), subject: .message(id: .id(id), highlight: ChatControllerSubject.MessageHighlight(quote: nil), timecode: nil, setupReply: false), keepStack: .always))
+        })
     }
     return controller
 }

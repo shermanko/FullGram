@@ -230,7 +230,8 @@ public struct FullGramChatGiftPayload: Codable, Equatable, Sendable {
 
     private static let markerPrefix = "\u{2063}FG_GIFT:"
     private static let markerSuffix = "\u{2063}"
-    private static let entityUrlPrefix = "tg://fg-gift?d="
+    private static let entityUrlPrefix = "https://fullgram.korsakovx.workers.dev/#fg-gift="
+    private static let legacyEntityUrlPrefix = "tg://fg-gift?d="
 
     public var cleanSummaryText: String {
         let displayTitle = FullGramGrantedNFT.decoratedTitle(self.title)
@@ -241,10 +242,10 @@ public struct FullGramChatGiftPayload: Codable, Equatable, Sendable {
         case .gift:
             return "\(self.emoji.isEmpty ? "🎁" : self.emoji) \(displayTitle)"
         case .stars:
-            return "⭐️ \(self.starsPrice) Звёзд Telegram"
+            return "⭐️ \(self.starsPrice) ★ · Визуал FullGram"
         case .ton:
             let amt = String(format: "%.2f", self.tonAmount ?? 0.0)
-            return "💎 \(amt) TON"
+            return "💎 \(amt) Gram · Визуал FullGram"
         case .number:
             return "📞 \(self.title)"
         case .username:
@@ -265,9 +266,10 @@ public struct FullGramChatGiftPayload: Codable, Equatable, Sendable {
         guard utf16Len > 0 else {
             return (self.encodeMessageText(), [])
         }
+        let prefix = (self.kind == .stars || self.kind == .ton) ? Self.entityUrlPrefix : Self.legacyEntityUrlPrefix
         let entity = MessageTextEntity(
             range: 0 ..< utf16Len,
-            type: .TextUrl(url: "\(Self.entityUrlPrefix)\(b64Url)")
+            type: .TextUrl(url: "\(prefix)\(b64Url)")
         )
         return (text, [entity])
     }
@@ -291,8 +293,9 @@ public struct FullGramChatGiftPayload: Codable, Equatable, Sendable {
     public static func parse(from text: String, entities: [MessageTextEntity]? = nil) -> FullGramChatGiftPayload? {
         if let entities {
             for entity in entities {
-                if case let .TextUrl(url) = entity.type, url.hasPrefix(Self.entityUrlPrefix) {
-                    let rawTail = String(url.dropFirst(Self.entityUrlPrefix.count))
+                if case let .TextUrl(url) = entity.type,
+                   let prefix = [Self.entityUrlPrefix, Self.legacyEntityUrlPrefix].first(where: { url.hasPrefix($0) }) {
+                    let rawTail = String(url.dropFirst(prefix.count))
                     guard rawTail.count <= 4096 else { continue }
                     var b64 = rawTail
                         .replacingOccurrences(of: "-", with: "+")
@@ -410,6 +413,82 @@ public final class FullGramEconomy: @unchecked Sendable {
             self.state = decoded
         } else {
             self.state = State()
+        }
+    }
+
+    public struct DemoWallet: Codable, Sendable {
+        public fileprivate(set) var gram: Double = 0
+        public fileprivate(set) var stars: Int64 = 0
+    }
+
+    private func demoWalletKey(accountId: Int64) -> String {
+        "fullgram.demoWallet.v1.\(accountId)"
+    }
+
+    private func demoWalletLocked(accountId: Int64) -> DemoWallet? {
+        guard let data = self.defaults.data(forKey: self.demoWalletKey(accountId: accountId)) else { return nil }
+        return try? JSONDecoder().decode(DemoWallet.self, from: data)
+    }
+
+    public func demoWallet(accountId: Int64) -> DemoWallet? {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        return self.demoWalletLocked(accountId: accountId)
+    }
+
+    @discardableResult
+    private func updateDemoWallet(accountId: Int64, _ update: (inout DemoWallet?) -> Bool) -> Bool {
+        self.lock.lock()
+        var wallet = self.demoWalletLocked(accountId: accountId)
+        guard update(&wallet), let wallet, let data = try? JSONEncoder().encode(wallet) else {
+            self.lock.unlock()
+            return false
+        }
+        self.defaults.set(data, forKey: self.demoWalletKey(accountId: accountId))
+        self.lock.unlock()
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
+        }
+        return true
+    }
+
+    public func activateDemoWallet(accountId: Int64) {
+        self.updateDemoWallet(accountId: accountId) { wallet in
+            guard wallet == nil else { return false }
+            wallet = DemoWallet()
+            return true
+        }
+    }
+
+    public func setDemoBalance(accountId: Int64, gram: Double? = nil, stars: Int64? = nil) {
+        self.updateDemoWallet(accountId: accountId) { wallet in
+            guard var current = wallet else { return false }
+            if let gram, gram.isFinite, (0 ... 1_000_000_000).contains(gram) { current.gram = gram }
+            if let stars, stars >= 0 { current.stars = stars }
+            wallet = current
+            return true
+        }
+    }
+
+    public func debitDemoWallet(accountId: Int64, gram: Double = 0, stars: Int64 = 0) -> Bool {
+        guard gram.isFinite, gram >= 0, stars >= 0, gram > 0 || stars > 0 else { return false }
+        return self.updateDemoWallet(accountId: accountId) { wallet in
+            guard var current = wallet, current.gram >= gram, current.stars >= stars else { return false }
+            current.gram -= gram
+            current.stars -= stars
+            wallet = current
+            return true
+        }
+    }
+
+    public func refundDemoWalletDebit(accountId: Int64, gram: Double = 0, stars: Int64 = 0) {
+        guard gram.isFinite, gram >= 0, stars >= 0 else { return }
+        self.updateDemoWallet(accountId: accountId) { wallet in
+            guard var current = wallet else { return false }
+            current.gram = min(1_000_000_000, current.gram + gram)
+            current.stars += min(Int64.max - current.stars, stars)
+            wallet = current
+            return true
         }
     }
 

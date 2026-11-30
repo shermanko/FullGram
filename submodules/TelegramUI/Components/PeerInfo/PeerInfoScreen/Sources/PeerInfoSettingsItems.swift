@@ -365,12 +365,12 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
     }
     if betaActive {
         let fgStars = FullGramEconomy.shared.starsBalance
-        let fgGram = FullGramEconomy.shared.gramBalance
+        let demoWallet = FullGramEconomy.shared.demoWallet(accountId: context.account.peerId.toInt64())
         let fgRu = presentationData.strings.baseLanguageCode.hasPrefix("ru")
         items[.payment]!.append(PeerInfoScreenDisclosureItem(
             id: 106,
-            label: .text("\(fgStars) ★ • \(String(format: "%.2f", fgGram)) TON"),
-            text: fgRu ? "Кошелёк и Звёзды FullGram" : "FullGram Wallet & Stars",
+            label: .text(demoWallet == nil ? (fgRu ? "Активировать" : "Activate") : (fgRu ? "Активен" : "Active")),
+            text: fgRu ? "Визуальный кошелёк FullGram" : "FullGram Visual Wallet",
             icon: PresentationResourcesSettings.stars,
             action: {
                 interaction.getController()?.push(fullGramEconomyHubController(context: context))

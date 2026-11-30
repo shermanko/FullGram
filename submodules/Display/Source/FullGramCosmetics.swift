@@ -1,3 +1,4 @@
+import CoreImage
 import Foundation
 import UIKit
 
@@ -569,383 +570,229 @@ public enum FullGramNicknameStyle {
     }
 }
 
-// MARK: - Анимация удаления сообщения (скомканный лист бумаги -> в мусорку, редизайн v1.5.5)
+// MARK: - Message deletion effects
 
 public enum FullGramPaperTrashAnimator {
+    @MainActor private static let ashContext = CIContext(options: [.cacheIntermediates: false])
     @MainActor
-    public static func animateDelete(snapshots: [(view: UIView, frameInHost: CGRect)], in hostView: UIView, styleRaw: Int = 1) {
+    public static func animateDelete(snapshots: [(view: UIView, frameInHost: CGRect)], in hostView: UIView, styleRaw: Int = 1, speed: Int = 1, strength: Int = 1) {
         guard !snapshots.isEmpty, styleRaw != 0 else { return }
 
+        let timing = [1.35, 1.0, 0.72][min(2, max(0, speed))]
+        let intensity: CGFloat = [0.70, 1.0, 1.35][min(2, max(0, strength))]
+
         if styleRaw == 2 {
-            self.animateParticles(snapshots: snapshots, in: hostView)
+            self.animateFragments(snapshots: snapshots, in: hostView, explosive: false, timing: timing, intensity: intensity)
             return
         }
         if styleRaw == 3 {
-            self.animateBlackHole(snapshots: snapshots, in: hostView)
+            self.animateBlackHole(snapshots: snapshots, in: hostView, timing: timing, intensity: intensity)
             return
         }
         if styleRaw == 4 {
-            self.animateExplosion(snapshots: snapshots, in: hostView)
+            self.animateFragments(snapshots: snapshots, in: hostView, explosive: true, timing: timing, intensity: intensity)
             return
         }
 
-        let binSize = CGSize(width: 108.0, height: 122.0)
-        let safeBottom = hostView.safeAreaInsets.bottom
-        let binCenter = CGPoint(
-            x: hostView.bounds.midX,
-            y: hostView.bounds.height - safeBottom - 104.0
-        )
-
-        let binView = FullGramTrashBinView(frame: CGRect(
-            x: binCenter.x - binSize.width * 0.5,
-            y: binCenter.y - binSize.height * 0.5,
-            width: binSize.width,
-            height: binSize.height
-        ))
-        binView.alpha = 0.0
-        binView.transform = CGAffineTransform(translationX: 0.0, y: 44.0).scaledBy(x: 0.65, y: 0.65)
-        hostView.addSubview(binView)
-
-        let haptic = UIImpactFeedbackGenerator(style: .medium)
-        haptic.prepare()
-
-        UIView.animate(withDuration: 0.28, delay: 0.0, usingSpringWithDamping: 0.68, initialSpringVelocity: 0.6, options: [.allowUserInteraction]) {
-            binView.alpha = 1.0
-            binView.transform = .identity
+        let binSize = CGSize(width: 76.0, height: 86.0)
+        let bin = FullGramTrashBinView(frame: CGRect(origin: .zero, size: binSize))
+        bin.center = CGPoint(x: hostView.bounds.midX, y: hostView.bounds.maxY - hostView.safeAreaInsets.bottom - 70.0)
+        bin.isUserInteractionEnabled = false
+        bin.alpha = 0.0
+        bin.transform = CGAffineTransform(translationX: 0.0, y: 20.0)
+        hostView.addSubview(bin)
+        UIView.animate(withDuration: 0.16 * timing) {
+            bin.alpha = 1.0
+            bin.transform = .identity
         }
-        binView.setLidOpen(true, delay: 0.05)
+        bin.setLidOpen(true, delay: 0.04 * timing)
 
-        let batch = Array(snapshots.prefix(5))
-        for (idx, item) in batch.enumerated() {
-            let delay = Double(idx) * 0.065
-            let snapshot = item.view
-            snapshot.frame = item.frameInHost
-            snapshot.layer.cornerRadius = 16.0
-            snapshot.clipsToBounds = true
-            hostView.addSubview(snapshot)
+        for (index, item) in snapshots.enumerated() {
+            let delay = Double(index) * 0.045 * timing
+            let message = item.view
+            message.frame = item.frameInHost
+            hostView.addSubview(message)
 
-            let ballSide: CGFloat = 56.0
-            let paperBall = FullGramCrumpledPaperBallView(frame: CGRect(x: 0.0, y: 0.0, width: ballSide, height: ballSide))
-            paperBall.center = CGPoint(x: item.frameInHost.midX, y: item.frameInHost.midY)
-            paperBall.alpha = 0.0
-            paperBall.transform = CGAffineTransform(scaleX: 1.45, y: 1.45).rotated(by: idx % 2 == 0 ? -0.35 : 0.35)
-            hostView.addSubview(paperBall)
+            let origin = message.center
+            let mouth = CGPoint(x: bin.center.x, y: bin.frame.minY + 28.0)
+            let paper = FullGramCrumpledPaperBallView(frame: CGRect(x: 0.0, y: 0.0, width: 38.0, height: 38.0))
+            paper.center = origin
+            paper.alpha = 0.0
+            hostView.addSubview(paper)
 
-            // Phase 1: Crumple message bubble into a large 3D-faceted paper ball
-            UIView.animate(withDuration: 0.22, delay: delay, options: [.curveEaseInOut]) {
-                snapshot.transform = CGAffineTransform(scaleX: 0.16, y: 0.14).rotated(by: idx % 2 == 0 ? 0.42 : -0.42)
-                snapshot.alpha = 0.0
-                paperBall.alpha = 1.0
-                paperBall.transform = CGAffineTransform(scaleX: 1.08, y: 1.08).rotated(by: idx % 2 == 0 ? 0.45 : -0.45)
-            } completion: { _ in
-                snapshot.removeFromSuperview()
-            }
-
-            // Phase 2: High parabolic toss into the open trash bin mouth
-            let startPt = paperBall.center
-            let endPt = CGPoint(x: binCenter.x + CGFloat(idx % 3 - 1) * 4.0, y: binCenter.y - 12.0)
-            let horizontalBias: CGFloat = (startPt.x < binCenter.x ? 34.0 : -34.0) + (idx % 2 == 0 ? 14.0 : -14.0)
-            let arcHeight: CGFloat = max(110.0, min(180.0, abs(startPt.y - endPt.y) * 0.35 + 95.0))
-            let ctrlPt = CGPoint(
-                x: (startPt.x + endPt.x) * 0.5 + horizontalBias,
-                y: min(startPt.y, endPt.y) - arcHeight
-            )
-            let arcPath = UIBezierPath()
-            arcPath.move(to: startPt)
-            arcPath.addQuadCurve(to: endPt, controlPoint: ctrlPt)
-
-            let throwStart = CACurrentMediaTime() + delay + 0.19
-            let throwDuration: Double = 0.42
-
-            let posAnim = CAKeyframeAnimation(keyPath: "position")
-            posAnim.path = arcPath.cgPath
-            posAnim.duration = throwDuration
-            posAnim.beginTime = throwStart
-            posAnim.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 0.08, 0.72, 1.0)
-            posAnim.fillMode = .forwards
-            posAnim.isRemovedOnCompletion = false
-            paperBall.layer.add(posAnim, forKey: "fg.throw")
-
-            let rotAnim = CABasicAnimation(keyPath: "transform.rotation.z")
-            rotAnim.fromValue = idx % 2 == 0 ? 0.45 : -0.45
-            rotAnim.toValue = Double.pi * (idx % 2 == 0 ? 3.8 : -3.8)
-            rotAnim.duration = throwDuration
-            rotAnim.beginTime = throwStart
-            paperBall.layer.add(rotAnim, forKey: "fg.spin")
-
-            let scaleAnim = CAKeyframeAnimation(keyPath: "transform.scale")
-            scaleAnim.values = [1.08, 1.24, 0.92, 0.48]
-            scaleAnim.keyTimes = [0.0, 0.42, 0.82, 1.0]
-            scaleAnim.duration = throwDuration
-            scaleAnim.beginTime = throwStart
-            scaleAnim.fillMode = .forwards
-            scaleAnim.isRemovedOnCompletion = false
-            paperBall.layer.add(scaleAnim, forKey: "fg.scale")
-
-            UIView.animate(withDuration: 0.12, delay: delay + 0.19 + throwDuration - 0.10, options: [.curveEaseIn]) {
-                paperBall.alpha = 0.0
-            } completion: { _ in
-                paperBall.removeFromSuperview()
-            }
-
-            // Impact squash & dust puff when each paper ball lands in the bin
-            let impactDelay = delay + 0.19 + throwDuration - 0.04
-            Task { @MainActor [weak binView] in
-                try? await Task.sleep(nanoseconds: UInt64(impactDelay * 1_000_000_000))
-                guard let binView else { return }
-                if idx == 0 || idx == batch.count - 1 {
-                    haptic.impactOccurred(intensity: 0.75)
+            UIView.animateKeyframes(withDuration: 0.56 * timing, delay: delay, options: [.calculationModeCubic], animations: {
+                UIView.addKeyframe(withRelativeStartTime: 0.0, relativeDuration: 0.30) {
+                    message.transform = CGAffineTransform(rotationAngle: -0.18).scaledBy(x: 0.23, y: 0.48)
+                    message.alpha = 0.0
+                    paper.alpha = 1.0
                 }
-                binView.pulseImpact()
-            }
-        }
-
-        let finishDelay = Double(batch.count) * 0.065 + 0.64
-        binView.setLidOpen(false, delay: finishDelay - 0.06)
-
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: UInt64((finishDelay + 0.16) * 1_000_000_000))
-            UIView.animate(withDuration: 0.24, delay: 0.0, options: [.curveEaseIn]) {
-                binView.alpha = 0.0
-                binView.transform = CGAffineTransform(translationX: 0.0, y: 36.0).scaledBy(x: 0.76, y: 0.76)
-            } completion: { _ in
-                binView.removeFromSuperview()
-            }
-        }
-    }
-
-    @MainActor
-    private static func makeParticleImage(color: UIColor, size: CGFloat = 10.0) -> CGImage? {
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: size, height: size))
-        return renderer.image { ctx in
-            let rect = CGRect(origin: .zero, size: CGSize(width: size, height: size))
-            color.setFill()
-            ctx.cgContext.fillEllipse(in: rect)
-        }.cgImage
-    }
-
-    @MainActor
-    private static func animateParticles(snapshots: [(view: UIView, frameInHost: CGRect)], in hostView: UIView) {
-        let haptic = UIImpactFeedbackGenerator(style: .light)
-        haptic.prepare()
-        haptic.impactOccurred(intensity: 0.65)
-        let particleCG = self.makeParticleImage(color: .white, size: 8.0)
-
-        for (idx, item) in snapshots.prefix(6).enumerated() {
-            let delay = Double(idx) * 0.04
-            let snap = item.view
-            snap.frame = item.frameInHost
-            snap.layer.cornerRadius = 14.0
-            snap.clipsToBounds = true
-            hostView.addSubview(snap)
-
-            let emitter = CAEmitterLayer()
-            emitter.frame = item.frameInHost
-            emitter.emitterPosition = CGPoint(x: item.frameInHost.width * 0.5, y: item.frameInHost.height * 0.5)
-            emitter.emitterSize = item.frameInHost.size
-            emitter.emitterShape = .rectangle
-            emitter.emitterMode = .volume
-
-            let cell1 = CAEmitterCell()
-            cell1.contents = particleCG
-            cell1.color = UIColor(rgb: 0x70D7FF).cgColor
-            cell1.birthRate = 220
-            cell1.lifetime = 0.65
-            cell1.lifetimeRange = 0.25
-            cell1.velocity = 75
-            cell1.velocityRange = 45
-            cell1.emissionRange = .pi * 2.0
-            cell1.yAcceleration = -65
-            cell1.scale = 0.55
-            cell1.scaleRange = 0.35
-            cell1.alphaSpeed = -1.5
-
-            let cell2 = CAEmitterCell()
-            cell2.contents = particleCG
-            cell2.color = UIColor(rgb: 0xFFFFFF).cgColor
-            cell2.birthRate = 140
-            cell2.lifetime = 0.55
-            cell2.velocity = 95
-            cell2.velocityRange = 40
-            cell2.emissionRange = .pi * 2.0
-            cell2.yAcceleration = -40
-            cell2.scale = 0.38
-            cell2.alphaSpeed = -1.7
-
-            emitter.emitterCells = [cell1, cell2]
-            hostView.layer.addSublayer(emitter)
-
-            UIView.animate(withDuration: 0.36, delay: delay, options: [.curveEaseIn]) {
-                snap.alpha = 0.0
-                snap.transform = CGAffineTransform(translationX: 0.0, y: -12.0).scaledBy(x: 0.92, y: 0.92)
-            } completion: { _ in
-                snap.removeFromSuperview()
-            }
-
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: UInt64((delay + 0.14) * 1_000_000_000))
-                emitter.birthRate = 0.0
-                try? await Task.sleep(nanoseconds: 800_000_000)
-                emitter.removeFromSuperlayer()
-            }
-        }
-    }
-
-    @MainActor
-    private static func animateBlackHole(snapshots: [(view: UIView, frameInHost: CGRect)], in hostView: UIView) {
-        let holeCenter = CGPoint(x: hostView.bounds.midX, y: hostView.bounds.midY)
-        let holeSize: CGFloat = 112.0
-        let holeView = UIView(frame: CGRect(x: holeCenter.x - holeSize * 0.5, y: holeCenter.y - holeSize * 0.5, width: holeSize, height: holeSize))
-        holeView.isUserInteractionEnabled = false
-        holeView.alpha = 0.0
-        holeView.transform = CGAffineTransform(scaleX: 0.25, y: 0.25)
-
-        let halo = CAShapeLayer()
-        halo.path = UIBezierPath(ovalIn: holeView.bounds.insetBy(dx: 8.0, dy: 8.0)).cgPath
-        halo.fillColor = UIColor.black.cgColor
-        halo.strokeColor = UIColor(rgb: 0x9D4EDD).cgColor
-        halo.lineWidth = 4.5
-        halo.shadowColor = UIColor(rgb: 0x7B2CBF).cgColor
-        halo.shadowRadius = 16.0
-        halo.shadowOpacity = 0.95
-        halo.shadowOffset = .zero
-        holeView.layer.addSublayer(halo)
-
-        let innerRing = CAShapeLayer()
-        innerRing.path = UIBezierPath(ovalIn: holeView.bounds.insetBy(dx: 16.0, dy: 16.0)).cgPath
-        innerRing.fillColor = UIColor.clear.cgColor
-        innerRing.strokeColor = UIColor(rgb: 0xE0AAFF).withAlphaComponent(0.75).cgColor
-        innerRing.lineWidth = 2.0
-        innerRing.lineDashPattern = [10, 6]
-        holeView.layer.addSublayer(innerRing)
-        hostView.addSubview(holeView)
-
-        let haptic = UIImpactFeedbackGenerator(style: .heavy)
-        haptic.prepare()
-        haptic.impactOccurred(intensity: 0.8)
-
-        let spin = CABasicAnimation(keyPath: "transform.rotation.z")
-        spin.fromValue = 0.0
-        spin.toValue = Double.pi * 4.0
-        spin.duration = 0.9
-        holeView.layer.add(spin, forKey: "fg.bh.spin")
-
-        UIView.animate(withDuration: 0.22, delay: 0.0, usingSpringWithDamping: 0.72, initialSpringVelocity: 0.5) {
-            holeView.alpha = 1.0
-            holeView.transform = .identity
-        }
-
-        let batch = Array(snapshots.prefix(5))
-        for (idx, item) in batch.enumerated() {
-            let delay = 0.05 + Double(idx) * 0.05
-            let snap = item.view
-            snap.frame = item.frameInHost
-            snap.layer.cornerRadius = 14.0
-            snap.clipsToBounds = true
-            hostView.addSubview(snap)
-
-            UIView.animate(withDuration: 0.44, delay: delay, options: [.curveEaseIn]) {
-                snap.center = holeCenter
-                snap.transform = CGAffineTransform(rotationAngle: idx % 2 == 0 ? 2.6 : -2.6).scaledBy(x: 0.04, y: 0.04)
-                snap.alpha = 0.0
-            } completion: { _ in
-                snap.removeFromSuperview()
-            }
-        }
-
-        let total = 0.55 + Double(batch.count) * 0.05
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: UInt64(total * 1_000_000_000))
-            UIView.animate(withDuration: 0.2, animations: {
-                holeView.transform = CGAffineTransform(scaleX: 0.05, y: 0.05)
-                holeView.alpha = 0.0
+                UIView.addKeyframe(withRelativeStartTime: 0.30, relativeDuration: 0.32) {
+                    paper.center = CGPoint(x: (origin.x + mouth.x) * 0.5, y: min(origin.y, mouth.y) - 34.0 * intensity)
+                    paper.transform = CGAffineTransform(rotationAngle: 0.7)
+                }
+                UIView.addKeyframe(withRelativeStartTime: 0.62, relativeDuration: 0.38) {
+                    paper.center = mouth
+                    paper.transform = CGAffineTransform(rotationAngle: 1.5).scaledBy(x: 0.35, y: 0.35)
+                    paper.alpha = 0.0
+                }
             }, completion: { _ in
-                holeView.removeFromSuperview()
+                message.removeFromSuperview()
+                paper.removeFromSuperview()
+                bin.pulseImpact()
+                if index == snapshots.count - 1 {
+                    bin.setLidOpen(false, delay: 0.0)
+                }
             })
         }
+        let finish = (0.56 + Double(snapshots.count - 1) * 0.045) * timing
+        UIView.animate(withDuration: 0.20 * timing, delay: finish + 0.10 * timing, options: [.curveEaseIn], animations: {
+            bin.alpha = 0.0
+            bin.transform = CGAffineTransform(translationX: 0.0, y: 18.0)
+        }, completion: { _ in bin.removeFromSuperview() })
     }
 
     @MainActor
-    private static func animateExplosion(snapshots: [(view: UIView, frameInHost: CGRect)], in hostView: UIView) {
-        let haptic = UIImpactFeedbackGenerator(style: .heavy)
-        haptic.prepare()
-        haptic.impactOccurred(intensity: 0.95)
-        let sparkCG = self.makeParticleImage(color: .white, size: 10.0)
+    private static func animateFragments(snapshots: [(view: UIView, frameInHost: CGRect)], in hostView: UIView, explosive: Bool, timing: Double, intensity: CGFloat) {
+        if explosive {
+            UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+        }
+        for (index, item) in snapshots.enumerated() {
+            let frame = item.frameInHost
+            let center = CGPoint(x: frame.midX, y: frame.midY)
+            let delay = Double(index) * 0.035 * timing
+            guard let original = (item.view as? UIImageView)?.image?.cgImage else {
+                item.view.frame = frame
+                hostView.addSubview(item.view)
+                UIView.animate(withDuration: 0.25 * timing, animations: {
+                    item.view.alpha = 0.0
+                }, completion: { _ in item.view.removeFromSuperview() })
+                continue
+            }
+            var image = original
+            if !explosive {
+                let source = CIImage(cgImage: original)
+                let ash = source.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0.0])
+                image = self.ashContext.createCGImage(ash, from: source.extent) ?? original
+            }
+            let tileSize: CGFloat = explosive ? 21.0 : 9.0
+            let columns = min(20, max(1, Int(ceil(frame.width / tileSize))))
+            let rows = min(9, max(1, Int(ceil(frame.height / tileSize))))
+            let width = frame.width / CGFloat(columns)
+            let height = frame.height / CGFloat(rows)
+            for row in 0 ..< rows {
+                for column in 0 ..< columns {
+                    let fragment = UIView(frame: CGRect(x: frame.minX + CGFloat(column) * width, y: frame.minY + CGFloat(row) * height, width: width, height: height))
+                    fragment.layer.contents = image
+                    fragment.layer.contentsRect = CGRect(x: CGFloat(column) / CGFloat(columns), y: CGFloat(row) / CGFloat(rows), width: 1.0 / CGFloat(columns), height: 1.0 / CGFloat(rows))
+                    hostView.addSubview(fragment)
 
-        for (idx, item) in snapshots.prefix(5).enumerated() {
-            let delay = Double(idx) * 0.04
-            let snap = item.view
-            snap.frame = item.frameInHost
-            snap.layer.cornerRadius = 14.0
-            snap.clipsToBounds = true
-            hostView.addSubview(snap)
-
-            let center = CGPoint(x: item.frameInHost.midX, y: item.frameInHost.midY)
-            let shockwave = CAShapeLayer()
-            shockwave.bounds = CGRect(x: 0.0, y: 0.0, width: 44.0, height: 44.0)
-            shockwave.position = center
-            shockwave.path = UIBezierPath(ovalIn: shockwave.bounds).cgPath
-            shockwave.fillColor = UIColor(rgb: 0xFF9F0A).withAlphaComponent(0.35).cgColor
-            shockwave.strokeColor = UIColor(rgb: 0xFF453A).cgColor
-            shockwave.lineWidth = 3.5
-            hostView.layer.addSublayer(shockwave)
-
-            let emitter = CAEmitterLayer()
-            emitter.frame = hostView.bounds
-            emitter.emitterPosition = center
-            emitter.emitterSize = CGSize(width: 24.0, height: 24.0)
-            emitter.emitterShape = .circle
-
-            let ember = CAEmitterCell()
-            ember.contents = sparkCG
-            ember.color = UIColor(rgb: 0xFF6B00).cgColor
-            ember.birthRate = 320
-            ember.lifetime = 0.55
-            ember.lifetimeRange = 0.2
-            ember.velocity = 260
-            ember.velocityRange = 120
-            ember.emissionRange = .pi * 2.0
-            ember.yAcceleration = 180
-            ember.scale = 0.65
-            ember.scaleRange = 0.4
-            ember.alphaSpeed = -1.8
-
-            emitter.emitterCells = [ember]
-            hostView.layer.addSublayer(emitter)
-
-            let expand = CABasicAnimation(keyPath: "transform.scale")
-            expand.fromValue = 0.4
-            expand.toValue = 4.2
-            expand.duration = 0.36
-            expand.beginTime = CACurrentMediaTime() + delay
-            expand.fillMode = .forwards
-            expand.isRemovedOnCompletion = false
-            shockwave.add(expand, forKey: "fg.exp.scale")
-
-            let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = 1.0
-            fade.toValue = 0.0
-            fade.duration = 0.36
-            fade.beginTime = CACurrentMediaTime() + delay
-            fade.fillMode = .forwards
-            fade.isRemovedOnCompletion = false
-            shockwave.add(fade, forKey: "fg.exp.fade")
-
-            UIView.animate(withDuration: 0.26, delay: delay, options: [.curveEaseOut]) {
-                snap.transform = CGAffineTransform(scaleX: 1.28, y: 1.28).rotated(by: idx % 2 == 0 ? 0.14 : -0.14)
-                snap.alpha = 0.0
-            } completion: { _ in
-                snap.removeFromSuperview()
+                    let offset = CGPoint(x: fragment.center.x - center.x, y: fragment.center.y - center.y)
+                    let angle = atan2(offset.y, offset.x) + CGFloat.random(in: -0.24 ... 0.24)
+                    let distance = CGFloat.random(in: 58.0 ... 135.0)
+                    let dx = explosive ? cos(angle) * distance * intensity : CGFloat.random(in: -20.0 ... 5.0) * intensity
+                    let dy = explosive ? sin(angle) * distance * intensity + 24.0 : CGFloat.random(in: 16.0 ... 44.0) * intensity
+                    let start = delay + (explosive ? 0.0 : Double(columns - column - 1) / Double(columns) * 0.24 * timing)
+                    let duration = explosive ? 0.47 : 0.42
+                    UIView.animateKeyframes(withDuration: duration * timing, delay: start, options: [.calculationModeCubic], animations: {
+                        UIView.addKeyframe(withRelativeStartTime: 0.0, relativeDuration: 0.37) {
+                            fragment.transform = CGAffineTransform(translationX: dx * 0.73, y: dy * 0.48)
+                                .rotated(by: explosive ? angle * 0.20 : 0.10)
+                                .scaledBy(x: explosive ? 0.84 : 0.54, y: explosive ? 0.84 : 0.54)
+                            fragment.alpha = explosive ? 0.95 : 0.65
+                        }
+                        UIView.addKeyframe(withRelativeStartTime: 0.37, relativeDuration: 0.63) {
+                            fragment.transform = CGAffineTransform(translationX: dx, y: dy)
+                                .rotated(by: explosive ? angle * 0.63 : 0.22)
+                                .scaledBy(x: 0.16, y: 0.16)
+                            fragment.alpha = 0.0
+                        }
+                    }, completion: { _ in fragment.removeFromSuperview() })
+                }
             }
 
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: UInt64((delay + 0.09) * 1_000_000_000))
-                emitter.birthRate = 0.0
-                try? await Task.sleep(nanoseconds: 650_000_000)
-                emitter.removeFromSuperlayer()
-                shockwave.removeFromSuperlayer()
+            if explosive {
+                let ring = UIView(frame: CGRect(x: 0.0, y: 0.0, width: 44.0, height: 44.0))
+                ring.center = center
+                ring.layer.cornerRadius = 22.0
+                ring.layer.borderWidth = 2.0
+                ring.layer.borderColor = UIColor(rgb: 0xFFC187).cgColor
+                ring.backgroundColor = UIColor(rgb: 0xFFF1D5).withAlphaComponent(0.35)
+                ring.alpha = 0.0
+                ring.transform = CGAffineTransform(scaleX: 0.5, y: 0.5)
+                hostView.addSubview(ring)
+                UIView.animateKeyframes(withDuration: 0.29 * timing, delay: delay, options: [], animations: {
+                    UIView.addKeyframe(withRelativeStartTime: 0.0, relativeDuration: 0.16) {
+                        ring.alpha = 1.0
+                        ring.transform = .identity
+                    }
+                    UIView.addKeyframe(withRelativeStartTime: 0.16, relativeDuration: 0.84) {
+                        ring.alpha = 0.0
+                        ring.transform = CGAffineTransform(scaleX: 3.4, y: 3.4)
+                    }
+                }, completion: { _ in ring.removeFromSuperview() })
             }
         }
+    }
+
+    @MainActor
+    private static func animateBlackHole(snapshots: [(view: UIView, frameInHost: CGRect)], in hostView: UIView, timing: Double, intensity: CGFloat) {
+        guard let first = snapshots.first else { return }
+        let frame = first.frameInHost
+        let bounds = hostView.bounds
+        let offset: CGFloat = frame.midX < bounds.midX ? 64.0 : -64.0
+        let center = CGPoint(x: min(bounds.maxX - 44.0, max(bounds.minX + 44.0, frame.midX + offset)),
+                             y: min(bounds.maxY - 55.0, max(bounds.minY + 55.0, frame.midY + 22.0)))
+        let vortex = UIView(frame: CGRect(x: 0.0, y: 0.0, width: 84.0 * intensity, height: 84.0 * intensity))
+        vortex.center = center
+        vortex.alpha = 0.0
+        vortex.transform = CGAffineTransform(scaleX: 0.18, y: 0.18)
+        hostView.addSubview(vortex)
+
+        let halo = CAGradientLayer()
+        halo.type = .radial
+        halo.frame = vortex.bounds
+        halo.startPoint = CGPoint(x: 0.5, y: 0.5)
+        halo.endPoint = CGPoint(x: 1.0, y: 1.0)
+        halo.colors = [UIColor.black.cgColor, UIColor(rgb: 0x0E0A15).cgColor, UIColor(rgb: 0x9163DA).withAlphaComponent(0.83).cgColor, UIColor.clear.cgColor]
+        halo.locations = [0.0, 0.25, 0.43, 0.70]
+        vortex.layer.addSublayer(halo)
+
+        UIView.animate(withDuration: 0.16 * timing) {
+            vortex.alpha = 1.0
+            vortex.transform = .identity
+        }
+
+        for (index, item) in snapshots.enumerated() {
+            let message = item.view
+            message.frame = item.frameInHost
+            let dx = message.center.x - center.x
+            let dy = message.center.y - center.y
+            let bearing = atan2(dy, dx)
+            let radius = hypot(dx, dy)
+            hostView.addSubview(message)
+            UIView.animateKeyframes(withDuration: 0.56 * timing, delay: Double(index) * 0.035 * timing, options: [.calculationModeCubic], animations: {
+                UIView.addKeyframe(withRelativeStartTime: 0.0, relativeDuration: 0.30) {
+                    let angle = bearing + 0.23
+                    message.center = CGPoint(x: center.x + cos(angle) * radius * 0.86, y: center.y + sin(angle) * radius * 0.86)
+                    message.transform = CGAffineTransform(rotationAngle: 0.12).scaledBy(x: 0.95, y: 0.88)
+                }
+                UIView.addKeyframe(withRelativeStartTime: 0.30, relativeDuration: 0.40) {
+                    let angle = bearing + 0.89 * intensity
+                    message.center = CGPoint(x: center.x + cos(angle) * radius * 0.37, y: center.y + sin(angle) * radius * 0.37)
+                    message.transform = CGAffineTransform(rotationAngle: 0.66).scaledBy(x: 0.46, y: 0.32)
+                }
+                UIView.addKeyframe(withRelativeStartTime: 0.70, relativeDuration: 0.30) {
+                    message.center = center
+                    message.transform = CGAffineTransform(rotationAngle: 1.65).scaledBy(x: 0.025, y: 0.025)
+                    message.alpha = 0.0
+                }
+            }, completion: { _ in message.removeFromSuperview() })
+        }
+
+        UIView.animate(withDuration: 0.21 * timing, delay: (0.56 + Double(snapshots.count - 1) * 0.035) * timing, options: [.curveEaseIn], animations: {
+            vortex.alpha = 0.0
+            vortex.transform = CGAffineTransform(scaleX: 0.08, y: 0.08)
+        }, completion: { _ in vortex.removeFromSuperview() })
     }
 }
 
@@ -1049,196 +896,63 @@ private final class FullGramCrumpledPaperBallView: UIView {
 }
 
 private final class FullGramTrashBinView: UIView {
-    private let containerView = UIView()
-    private let lidLayer = CAShapeLayer()
-    private let glowLayer = CAShapeLayer()
+    private let bin = UIView()
+    private let lid = UIView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         self.isUserInteractionEnabled = false
 
-        let w = frame.width
-        let h = frame.height
-        self.containerView.frame = self.bounds
-        self.containerView.isUserInteractionEnabled = false
-        self.addSubview(self.containerView)
+        let width = frame.width
+        self.bin.frame = CGRect(x: 15.0, y: 30.0, width: width - 30.0, height: 48.0)
+        self.bin.layer.cornerRadius = 12.0
+        self.bin.layer.borderWidth = 1.0
+        self.bin.layer.borderColor = UIColor(white: 1.0, alpha: 0.22).cgColor
+        self.bin.backgroundColor = UIColor(rgb: 0x2E3643)
+        self.bin.layer.shadowColor = UIColor.black.cgColor
+        self.bin.layer.shadowOffset = CGSize(width: 0.0, height: 5.0)
+        self.bin.layer.shadowRadius = 9.0
+        self.bin.layer.shadowOpacity = 0.28
+        self.addSubview(self.bin)
 
-        // Frosted glass circular-squircle badge backdrop
-        let cardRect = CGRect(x: 4.0, y: 12.0, width: w - 8.0, height: h - 12.0)
-        let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
-        blur.frame = cardRect
-        blur.layer.cornerRadius = 28.0
-        blur.clipsToBounds = true
-        blur.layer.borderWidth = 1.0
-        blur.layer.borderColor = UIColor(white: 1.0, alpha: 0.18).cgColor
-        self.containerView.addSubview(blur)
-
-        // Soft outer shadow
-        let shadowHost = UIView(frame: cardRect)
-        shadowHost.backgroundColor = .clear
-        shadowHost.layer.shadowColor = UIColor.black.cgColor
-        shadowHost.layer.shadowOpacity = 0.42
-        shadowHost.layer.shadowRadius = 18.0
-        shadowHost.layer.shadowOffset = CGSize(width: 0.0, height: 8.0)
-        shadowHost.layer.shadowPath = UIBezierPath(roundedRect: shadowHost.bounds, cornerRadius: 28.0).cgPath
-        self.containerView.insertSubview(shadowHost, belowSubview: blur)
-
-        // Subtle crimson ambient glow behind bin
-        self.glowLayer.path = UIBezierPath(ovalIn: CGRect(x: w * 0.18, y: h * 0.28, width: w * 0.64, height: h * 0.56)).cgPath
-        self.glowLayer.fillColor = UIColor(rgb: 0xFF3B30, alpha: 0.24).cgColor
-        self.glowLayer.shadowColor = UIColor(rgb: 0xFF3B30).cgColor
-        self.glowLayer.shadowRadius = 16.0
-        self.glowLayer.shadowOpacity = 0.7
-        self.glowLayer.shadowOffset = .zero
-        self.containerView.layer.addSublayer(self.glowLayer)
-
-        // Dark interior mouth (visible when lid opens)
-        let mouthLayer = CAShapeLayer()
-        mouthLayer.path = UIBezierPath(ovalIn: CGRect(x: w * 0.23, y: h * 0.34, width: w * 0.54, height: 12.0)).cgPath
-        mouthLayer.fillColor = UIColor(rgb: 0x4A0E0C).cgColor
-        self.containerView.layer.addSublayer(mouthLayer)
-
-        // Tapered bin body with gradient fill
-        let bodyPath = UIBezierPath()
-        let topLeft = CGPoint(x: w * 0.22, y: h * 0.38)
-        let topRight = CGPoint(x: w * 0.78, y: h * 0.38)
-        let botRight = CGPoint(x: w * 0.71, y: h * 0.85)
-        let botLeft = CGPoint(x: w * 0.29, y: h * 0.85)
-        bodyPath.move(to: topLeft)
-        bodyPath.addLine(to: topRight)
-        bodyPath.addLine(to: CGPoint(x: botRight.x + 1.0, y: botRight.y - 6.0))
-        bodyPath.addQuadCurve(to: CGPoint(x: botRight.x - 8.0, y: botRight.y + 2.0), controlPoint: CGPoint(x: botRight.x, y: botRight.y + 2.0))
-        bodyPath.addLine(to: CGPoint(x: botLeft.x + 8.0, y: botLeft.y + 2.0))
-        bodyPath.addQuadCurve(to: CGPoint(x: botLeft.x - 1.0, y: botLeft.y - 6.0), controlPoint: CGPoint(x: botLeft.x, y: botLeft.y + 2.0))
-        bodyPath.close()
-
-        let bodyMask = CAShapeLayer()
-        bodyMask.path = bodyPath.cgPath
-        let bodyGradient = CAGradientLayer()
-        bodyGradient.frame = self.bounds
-        bodyGradient.colors = [
-            UIColor(rgb: 0xFF5247).cgColor,
-            UIColor(rgb: 0xE52521).cgColor,
-            UIColor(rgb: 0xB81818).cgColor
-        ]
-        bodyGradient.startPoint = CGPoint(x: 0.2, y: 0.35)
-        bodyGradient.endPoint = CGPoint(x: 0.85, y: 0.90)
-        bodyGradient.mask = bodyMask
-        self.containerView.layer.addSublayer(bodyGradient)
-
-        // Top metallic rim highlight on body
-        let rimLayer = CAShapeLayer()
-        let rimPath = UIBezierPath()
-        rimPath.move(to: CGPoint(x: topLeft.x + 1.0, y: topLeft.y + 1.0))
-        rimPath.addLine(to: CGPoint(x: topRight.x - 1.0, y: topRight.y + 1.0))
-        rimLayer.path = rimPath.cgPath
-        rimLayer.strokeColor = UIColor(white: 1.0, alpha: 0.42).cgColor
-        rimLayer.lineWidth = 2.0
-        rimLayer.lineCap = .round
-        self.containerView.layer.addSublayer(rimLayer)
-
-        // 3 sculpted vertical ribs (dark groove + bright edge)
-        let ribShadow = CAShapeLayer()
-        let ribLight = CAShapeLayer()
-        let rsPath = UIBezierPath()
-        let rlPath = UIBezierPath()
-        let ribConfigs: [(CGFloat, CGFloat)] = [
-            (w * 0.38, w * 0.40),
-            (w * 0.50, w * 0.50),
-            (w * 0.62, w * 0.60)
-        ]
-        for (topX, botX) in ribConfigs {
-            rsPath.move(to: CGPoint(x: topX, y: h * 0.47))
-            rsPath.addLine(to: CGPoint(x: botX, y: h * 0.78))
-            rlPath.move(to: CGPoint(x: topX + 1.5, y: h * 0.47))
-            rlPath.addLine(to: CGPoint(x: botX + 1.5, y: h * 0.78))
+        for offset in [-9.0, 0.0, 9.0] as [CGFloat] {
+            let rib = UIView(frame: CGRect(x: self.bin.bounds.midX + offset - 1.0, y: 13.0, width: 2.0, height: 23.0))
+            rib.backgroundColor = UIColor(white: 1.0, alpha: 0.26)
+            rib.layer.cornerRadius = 1.0
+            self.bin.addSubview(rib)
         }
-        ribShadow.path = rsPath.cgPath
-        ribShadow.strokeColor = UIColor(rgb: 0x7A0C0C, alpha: 0.55).cgColor
-        ribShadow.lineWidth = 3.2
-        ribShadow.lineCap = .round
-        self.containerView.layer.addSublayer(ribShadow)
 
-        ribLight.path = rlPath.cgPath
-        ribLight.strokeColor = UIColor(white: 1.0, alpha: 0.50).cgColor
-        ribLight.lineWidth = 2.0
-        ribLight.lineCap = .round
-        self.containerView.layer.addSublayer(ribLight)
+        self.lid.bounds = CGRect(x: 0.0, y: 0.0, width: width - 23.0, height: 8.0)
+        self.lid.layer.anchorPoint = CGPoint(x: 0.13, y: 0.5)
+        self.lid.layer.position = CGPoint(x: 18.0, y: 29.0)
+        self.lid.layer.cornerRadius = 4.0
+        self.lid.backgroundColor = UIColor(rgb: 0x69788A)
+        self.addSubview(self.lid)
 
-        // Hinged 3D lid with arched handle
-        let lidW = w * 0.64
-        let lidH: CGFloat = 20.0
-        let lidX = (w - lidW) * 0.5
-        let lidY = h * 0.38 - lidH + 2.0
-        self.lidLayer.frame = CGRect(x: lidX, y: lidY, width: lidW, height: lidH)
-        self.lidLayer.anchorPoint = CGPoint(x: 0.08, y: 0.85)
-        self.lidLayer.position = CGPoint(x: lidX + lidW * 0.08, y: lidY + lidH * 0.85)
-
-        let lidPath = UIBezierPath(roundedRect: CGRect(x: 0.0, y: 9.0, width: lidW, height: 8.5), cornerRadius: 4.25)
-        let handleW: CGFloat = 22.0
-        let handleRect = CGRect(x: (lidW - handleW) * 0.5, y: 2.0, width: handleW, height: 8.0)
-        lidPath.append(UIBezierPath(roundedRect: handleRect, cornerRadius: 4.0))
-        self.lidLayer.path = lidPath.cgPath
-        self.lidLayer.fillColor = UIColor(rgb: 0xFF6B63).cgColor
-        self.lidLayer.strokeColor = UIColor(white: 1.0, alpha: 0.28).cgColor
-        self.lidLayer.lineWidth = 1.0
-        self.lidLayer.shadowColor = UIColor.black.cgColor
-        self.lidLayer.shadowOpacity = 0.28
-        self.lidLayer.shadowRadius = 4.0
-        self.lidLayer.shadowOffset = CGSize(width: 0.0, height: 2.0)
-        self.containerView.layer.addSublayer(self.lidLayer)
+        let handle = UIView(frame: CGRect(x: self.lid.bounds.midX - 7.0, y: -5.0, width: 14.0, height: 6.0))
+        handle.layer.cornerRadius = 3.0
+        handle.backgroundColor = self.lid.backgroundColor
+        self.lid.addSubview(handle)
     }
 
-    @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
     func setLidOpen(_ open: Bool, delay: TimeInterval) {
-        let angle: CGFloat = open ? -0.84 : 0.0
-        Task { @MainActor [weak self] in
-            if delay > 0 {
-                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-            }
-            guard let self else { return }
-            let anim = CASpringAnimation(keyPath: "transform.rotation.z")
-            anim.toValue = angle
-            anim.damping = 9.5
-            anim.stiffness = 190.0
-            anim.duration = anim.settlingDuration
-            anim.fillMode = .forwards
-            anim.isRemovedOnCompletion = false
-            self.lidLayer.add(anim, forKey: "fg.lid")
+        UIView.animate(withDuration: 0.18, delay: delay, options: [.beginFromCurrentState, .curveEaseInOut]) {
+            self.lid.transform = open ? CGAffineTransform(rotationAngle: -0.92) : .identity
         }
     }
 
     func pulseImpact() {
-        UIView.animate(withDuration: 0.11, animations: {
-            self.containerView.transform = CGAffineTransform(scaleX: 1.12, y: 0.88).translatedBy(x: 0.0, y: 4.0)
-        }, completion: { _ in
-            UIView.animate(withDuration: 0.24, delay: 0.0, usingSpringWithDamping: 0.55, initialSpringVelocity: 0.8, options: [.allowUserInteraction]) {
-                self.containerView.transform = .identity
+        UIView.animateKeyframes(withDuration: 0.18, delay: 0.0, options: [.beginFromCurrentState], animations: {
+            UIView.addKeyframe(withRelativeStartTime: 0.0, relativeDuration: 0.35) {
+                self.bin.transform = CGAffineTransform(translationX: 0.0, y: 2.0).scaledBy(x: 1.04, y: 0.93)
+            }
+            UIView.addKeyframe(withRelativeStartTime: 0.35, relativeDuration: 0.65) {
+                self.bin.transform = .identity
             }
         })
-
-        // Emit subtle white paper-dust puffs from bin mouth
-        let origin = CGPoint(x: self.bounds.midX, y: self.bounds.height * 0.36)
-        for i in 0 ..< 5 {
-            let puff = UIView(frame: CGRect(x: 0, y: 0, width: 7.0, height: 7.0))
-            puff.center = origin
-            puff.backgroundColor = UIColor(white: 1.0, alpha: 0.85)
-            puff.layer.cornerRadius = 3.5
-            puff.isUserInteractionEnabled = false
-            self.addSubview(puff)
-            let angle = -CGFloat.pi * (0.2 + CGFloat(i) * 0.15)
-            let dist: CGFloat = 24.0 + CGFloat(i % 2) * 12.0
-            UIView.animate(withDuration: 0.32, delay: 0.0, options: [.curveEaseOut]) {
-                puff.center = CGPoint(x: origin.x + cos(angle) * dist, y: origin.y + sin(angle) * dist)
-                puff.transform = CGAffineTransform(scaleX: 0.25, y: 0.25)
-                puff.alpha = 0.0
-            } completion: { _ in
-                puff.removeFromSuperview()
-            }
-        }
     }
 }

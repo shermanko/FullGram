@@ -5,16 +5,15 @@ import Display
 @preconcurrency import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
-import ItemListUI
 @preconcurrency import AccountContext
 
-// MARK: - 1. Косметика Discord: 679+ рамок аватара, кастомные рамки и 329+ анимаций открытия профиля
+// MARK: - Profile appearance
 
 public func fullGramAvatarFramesController(context: AccountContext) -> ViewController {
     return FullGramAvatarFramesViewController(context: context)
 }
 
-private final class FullGramAvatarFramesViewController: ViewController, UITextFieldDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+private final class FullGramAvatarFramesViewController: ViewController, UITextFieldDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate, UIColorPickerViewControllerDelegate {
     private enum CosmeticsTab: Int {
         case frames = 0
         case profileEffects = 1
@@ -31,6 +30,9 @@ private final class FullGramAvatarFramesViewController: ViewController, UITextFi
     private let previewFrameView = FullGramAvatarFrameView()
     private let previewTitleLabel = UILabel()
     private let previewSubLabel = UILabel()
+    private let previewNameLabel = UILabel()
+    private let nicknameGlowSwitch = UISwitch()
+    private let nicknameColorButton = UIButton(type: .system)
     private let customFrameButton = UIButton(type: .system)
     private let resetButton = UIButton(type: .system)
     private let chatSwitch = UISwitch()
@@ -61,7 +63,7 @@ private final class FullGramAvatarFramesViewController: ViewController, UITextFi
         super.init(navigationBarPresentationData: NavigationBarPresentationData(presentationData: self.presentationData))
         self.isOpaqueWhenInOverlay = true
         self.blocksBackgroundWhenInOverlay = true
-        self.title = "Косметика и рамки"
+        self.title = "Рамки и подсветка ника"
         FullGramCloudCosmetics.shared.setActiveSelfPeerId(self.selfPeerId)
         FullGramCloudCosmetics.shared.refreshIfNeeded(maxAge: 30.0)
         FullGramDiscordCosmeticsCatalog.shared.refreshIfNeeded(maxAge: 600.0)
@@ -192,6 +194,25 @@ private final class FullGramAvatarFramesViewController: ViewController, UITextFi
         self.chatSwitch.addTarget(self, action: #selector(self.chatToggled), for: .valueChanged)
         self.headerCard.addSubview(self.chatSwitch)
 
+        let nicknameControls = UIStackView()
+        nicknameControls.translatesAutoresizingMaskIntoConstraints = false
+        nicknameControls.alignment = .center
+        nicknameControls.spacing = 8.0
+
+        self.previewNameLabel.font = .systemFont(ofSize: 16.0, weight: .semibold)
+        self.previewNameLabel.text = "Ваш ник"
+        self.previewNameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        self.previewNameLabel.lineBreakMode = .byTruncatingTail
+        nicknameControls.addArrangedSubview(self.previewNameLabel)
+        self.nicknameColorButton.setTitle("Цвет ника", for: .normal)
+        self.nicknameColorButton.addTarget(self, action: #selector(self.pickNicknameColor), for: .touchUpInside)
+        nicknameControls.addArrangedSubview(self.nicknameColorButton)
+        self.nicknameGlowSwitch.accessibilityLabel = "Подсветка ника"
+        self.nicknameGlowSwitch.onTintColor = theme.list.itemAccentColor
+        self.nicknameGlowSwitch.addTarget(self, action: #selector(self.toggleNicknameGlow), for: .valueChanged)
+        nicknameControls.addArrangedSubview(self.nicknameGlowSwitch)
+        self.headerCard.addSubview(nicknameControls)
+
         self.segmentedControl.translatesAutoresizingMaskIntoConstraints = false
         self.segmentedControl.selectedSegmentIndex = 0
         self.segmentedControl.overrideUserInterfaceStyle = theme.overallDarkAppearance ? .dark : .light
@@ -311,7 +332,10 @@ private final class FullGramAvatarFramesViewController: ViewController, UITextFi
 
             chatRowLabel.topAnchor.constraint(equalTo: self.previewAvatarCircle.bottomAnchor, constant: 12.0),
             chatRowLabel.leadingAnchor.constraint(equalTo: self.headerCard.leadingAnchor, constant: 14.0),
-            chatRowLabel.bottomAnchor.constraint(equalTo: self.headerCard.bottomAnchor, constant: -10.0),
+            nicknameControls.topAnchor.constraint(equalTo: self.chatSwitch.bottomAnchor, constant: 8.0),
+            nicknameControls.leadingAnchor.constraint(equalTo: self.headerCard.leadingAnchor, constant: 14.0),
+            nicknameControls.trailingAnchor.constraint(equalTo: self.headerCard.trailingAnchor, constant: -14.0),
+            nicknameControls.bottomAnchor.constraint(equalTo: self.headerCard.bottomAnchor, constant: -10.0),
             self.chatSwitch.centerYAnchor.constraint(equalTo: chatRowLabel.centerYAnchor),
             self.chatSwitch.trailingAnchor.constraint(equalTo: self.headerCard.trailingAnchor, constant: -10.0),
 
@@ -363,7 +387,7 @@ private final class FullGramAvatarFramesViewController: ViewController, UITextFi
                 counts[item.category, default: 0] += 1
             }
             let preferredOrder = ["FullGram", "Кибер", "Неон", "Аниме", "Милые", "Стихия", "Космос", "Природа", "Игры", "Эмоции", "Эффект", "Флаги", "Discord"]
-            let favCount = FullGramAvatarFrames.favoriteFrameIds.count
+            let favCount = FullGramAvatarFrames.favoritePresets(forPeerId: self.selfPeerId).count
             let userUploadedCount = FullGramAvatarFrames.userUploadedPresets(forPeerId: self.selfPeerId).count
             var result: [(String, Int)] = [
                 ("Все", allF.count + userUploadedCount),
@@ -484,8 +508,7 @@ private final class FullGramAvatarFramesViewController: ViewController, UITextFi
         var frames = allF
         if self.activeTab == .frames && cat != "Все" {
             if cat == "★ Избранное" {
-                let favSet = Set(FullGramAvatarFrames.favoriteFrameIds)
-                frames = frames.filter { favSet.contains($0.id) }
+                frames = FullGramAvatarFrames.favoritePresets(forPeerId: self.selfPeerId)
             } else if cat == "⭐ Свои" {
                 let userIds = Set(userCustom.map(\.id))
                 frames = frames.filter { userIds.contains($0.id) || Self.customFrameIds.contains($0.id) }
@@ -641,7 +664,56 @@ private final class FullGramAvatarFramesViewController: ViewController, UITextFi
         return true
     }
 
+    @objc private func pickNicknameColor() {
+        let alert = UIAlertController(title: "Цвет ника", message: nil, preferredStyle: .actionSheet)
+        alert.addAction(UIAlertAction(title: "По умолчанию", style: .default) { [weak self] _ in
+            guard let self else { return }
+            FullGramNicknameStyle.setOwnStyle(peerId: self.selfPeerId, colorHex: nil, glowEnabled: false)
+            self.updateNicknamePreview()
+        })
+        alert.addAction(UIAlertAction(title: "Выбрать цвет…", style: .default) { [weak self] _ in
+            guard let self else { return }
+            Queue.mainQueue().after(0.35) { [weak self] in
+                guard let self, self.view.window != nil else { return }
+                let picker = UIColorPickerViewController()
+                picker.supportsAlpha = false
+                picker.selectedColor = FullGramNicknameStyle.style(forPeerId: self.selfPeerId, selfPeerId: self.selfPeerId)?.color ?? self.presentationData.theme.list.itemAccentColor
+                picker.delegate = self
+                self.present(picker, animated: true)
+            }
+        })
+        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+        alert.popoverPresentationController?.sourceView = self.nicknameColorButton
+        alert.popoverPresentationController?.sourceRect = self.nicknameColorButton.bounds
+        self.present(alert, animated: true)
+    }
+
+    func colorPickerViewControllerDidFinish(_ viewController: UIColorPickerViewController) {
+        var red: CGFloat = 0
+        var green: CGFloat = 0
+        var blue: CGFloat = 0
+        guard viewController.selectedColor.getRed(&red, green: &green, blue: &blue, alpha: nil) else { return }
+        let rgb = [red, green, blue].map { Int((max(0, min(1, $0)) * 255).rounded()) }
+        let hex = String(format: "#%02X%02X%02X", rgb[0], rgb[1], rgb[2])
+        FullGramNicknameStyle.setOwnStyle(peerId: self.selfPeerId, colorHex: hex, glowEnabled: self.nicknameGlowSwitch.isOn)
+        self.updateNicknamePreview()
+    }
+
+    @objc private func toggleNicknameGlow() {
+        let hex = FullGramNicknameStyle.colorHex(forPeerId: self.selfPeerId, selfPeerId: self.selfPeerId)
+        FullGramNicknameStyle.setOwnStyle(peerId: self.selfPeerId, colorHex: hex ?? "#00F5D4", glowEnabled: self.nicknameGlowSwitch.isOn)
+        self.updateNicknamePreview()
+    }
+
+    private func updateNicknamePreview() {
+        let style = FullGramNicknameStyle.style(forPeerId: self.selfPeerId, selfPeerId: self.selfPeerId)
+        self.previewNameLabel.textColor = style?.color ?? self.presentationData.theme.list.itemPrimaryTextColor
+        FullGramNicknameStyle.applyGlow(to: self.previewNameLabel.layer, style: style, radius: 8.0)
+        self.nicknameGlowSwitch.isOn = style?.glowEnabled ?? false
+    }
+
     private func refreshPreview() {
+        self.updateNicknamePreview()
         let activeFrame = FullGramAvatarFrames.frame(forPeerId: self.selfPeerId, selfPeerId: self.selfPeerId)
         let activeEffect = FullGramProfileEffects.effect(forPeerId: self.selfPeerId, selfPeerId: self.selfPeerId)
 
@@ -1037,440 +1109,4 @@ private final class FullGramProfileEffectGridCell: UICollectionViewCell {
         self.catLabel.text = selected ? "✓ В профиле" : preset.category
         self.catLabel.textColor = selected ? UIColor(rgb: preset.accentHex) : theme.list.itemSecondaryTextColor
     }
-}
-
-// MARK: - 2. Стиль ника (палитра цветов + неоновое свечение на профиль)
-
-private nonisolated(unsafe) var fullGramNickColorPickerDelegateKey: UInt8 = 0
-
-@available(iOS 14.0, *)
-private final class FullGramNickColorPickerDelegate: NSObject, UIColorPickerViewControllerDelegate {
-    private let onPick: (String) -> Void
-
-    init(onPick: @escaping (String) -> Void) {
-        self.onPick = onPick
-        super.init()
-    }
-
-    func colorPickerViewControllerDidSelectColor(_ viewController: UIColorPickerViewController) {
-        self.emit(viewController.selectedColor)
-    }
-
-    func colorPickerViewControllerDidFinish(_ viewController: UIColorPickerViewController) {
-        self.emit(viewController.selectedColor)
-        objc_setAssociatedObject(viewController, &fullGramNickColorPickerDelegateKey, nil, .OBJC_ASSOCIATION_ASSIGN)
-    }
-
-    private func emit(_ color: UIColor) {
-        var r: CGFloat = 0
-        var g: CGFloat = 0
-        var b: CGFloat = 0
-        var a: CGFloat = 0
-        color.getRed(&r, green: &g, blue: &b, alpha: &a)
-        let hex = String(
-            format: "#%02X%02X%02X",
-            Int((max(0, min(1, r)) * 255.0).rounded()),
-            Int((max(0, min(1, g)) * 255.0).rounded()),
-            Int((max(0, min(1, b)) * 255.0).rounded())
-        )
-        self.onPick(hex)
-    }
-}
-
-private final class FullGramNickStyleUIState: @unchecked Sendable {
-    var presentNative: ((UIViewController) -> Void)?
-}
-
-private final class FullGramNicknameArguments {
-    let toggleGlow: (Bool) -> Void
-    let openSystemPalette: () -> Void
-    let enterHex: () -> Void
-    let resetDefault: () -> Void
-    let selectSwatch: (String) -> Void
-
-    init(
-        toggleGlow: @escaping (Bool) -> Void,
-        openSystemPalette: @escaping () -> Void,
-        enterHex: @escaping () -> Void,
-        resetDefault: @escaping () -> Void,
-        selectSwatch: @escaping (String) -> Void
-    ) {
-        self.toggleGlow = toggleGlow
-        self.openSystemPalette = openSystemPalette
-        self.enterHex = enterHex
-        self.resetDefault = resetDefault
-        self.selectSwatch = selectSwatch
-    }
-}
-
-private let fullGramColorSwatchCache: NSCache<NSString, UIImage> = {
-    let cache = NSCache<NSString, UIImage>()
-    cache.countLimit = 64
-    return cache
-}()
-
-private func fullGramColorSwatchIcon(_ hex: String) -> UIImage? {
-    let key = hex.uppercased() as NSString
-    if let cached = fullGramColorSwatchCache.object(forKey: key) {
-        return cached
-    }
-    guard let rgb = FullGramThemeColors.parse(hex) else { return nil }
-    let color = UIColor(rgb: rgb)
-    let size = CGSize(width: 26.0, height: 26.0)
-    let rendered = UIGraphicsImageRenderer(size: size).image { _ in
-        let rect = CGRect(origin: .zero, size: size).insetBy(dx: 1.5, dy: 1.5)
-        let path = UIBezierPath(ovalIn: rect)
-        color.setFill()
-        path.fill()
-        UIColor(white: 1.0, alpha: 0.25).setStroke()
-        path.lineWidth = 1.0
-        path.stroke()
-    }
-    fullGramColorSwatchCache.setObject(rendered, forKey: key)
-    return rendered
-}
-
-private enum FullGramNicknameEntry: ItemListNodeEntry {
-    case optionsHeader(String)
-    case glow(Bool)
-    case customPalette(String, String)
-    case customHex(String, String)
-    case resetColor(String)
-    case paletteHeader(String)
-    case swatch(Int32, FullGramNicknameColorOption, Bool)
-    case info(String)
-
-    var section: ItemListSectionId {
-        switch self {
-        case .optionsHeader, .glow, .customPalette, .customHex, .resetColor: return 0
-        case .paletteHeader, .swatch, .info: return 1
-        }
-    }
-
-    var stableId: Int32 {
-        switch self {
-        case .optionsHeader: return 0
-        case .glow: return 1
-        case .customPalette: return 2
-        case .customHex: return 3
-        case .resetColor: return 4
-        case .paletteHeader: return 100
-        case let .swatch(idx, _, _): return 101 + idx
-        case .info: return 300
-        }
-    }
-
-    static func < (lhs: FullGramNicknameEntry, rhs: FullGramNicknameEntry) -> Bool {
-        return lhs.stableId < rhs.stableId
-    }
-
-    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
-        let args = arguments as! FullGramNicknameArguments
-        switch self {
-        case let .optionsHeader(text):
-            return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
-        case let .glow(val):
-            return ItemListSwitchItem(
-                presentationData: presentationData,
-                systemStyle: .glass,
-                title: "Неоновое свечение ника",
-                value: val,
-                sectionId: self.section,
-                style: .blocks,
-                updated: args.toggleGlow
-            )
-        case let .customPalette(title, label):
-            return ItemListDisclosureItem(
-                presentationData: presentationData,
-                systemStyle: .glass,
-                title: title,
-                label: label,
-                sectionId: self.section,
-                style: .blocks,
-                disclosureStyle: .arrow,
-                action: args.openSystemPalette
-            )
-        case let .customHex(title, label):
-            return ItemListDisclosureItem(
-                presentationData: presentationData,
-                systemStyle: .glass,
-                title: title,
-                label: label,
-                sectionId: self.section,
-                style: .blocks,
-                disclosureStyle: .arrow,
-                action: args.enterHex
-            )
-        case let .resetColor(title):
-            return ItemListActionItem(
-                presentationData: presentationData,
-                systemStyle: .glass,
-                title: title,
-                kind: .destructive,
-                alignment: .center,
-                sectionId: self.section,
-                style: .blocks,
-                action: args.resetDefault
-            )
-        case let .paletteHeader(text):
-            return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
-        case let .swatch(_, option, selected):
-            return ItemListCheckboxItem(
-                presentationData: presentationData,
-                systemStyle: .glass,
-                icon: fullGramColorSwatchIcon(option.hex),
-                title: option.title,
-                style: .right,
-                checked: selected,
-                zeroSeparatorInsets: false,
-                sectionId: self.section,
-                action: {
-                    args.selectSwatch(option.hex)
-                }
-            )
-        case let .info(text):
-            return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
-        }
-    }
-}
-
-public func fullGramNicknameStyleController(context: AccountContext) -> ViewController {
-    let selfPeerId = context.account.peerId.toInt64()
-    FullGramCloudCosmetics.shared.setActiveSelfPeerId(selfPeerId)
-    FullGramCloudCosmetics.shared.refreshIfNeeded(maxAge: 15.0)
-
-    let refresh = ValuePromise<Int>(0, ignoreRepeated: false)
-    let version = Atomic<Int>(value: 0)
-    let uiState = FullGramNickStyleUIState()
-    let bump: @Sendable () -> Void = {
-        let next = version.modify { $0 + 1 }
-        refresh.set(next)
-    }
-
-    let observer = NotificationCenter.default.addObserver(
-        forName: FullGramNicknameStyle.didChangeNotification,
-        object: nil,
-        queue: .main
-    ) { _ in
-        bump()
-    }
-
-    let args = FullGramNicknameArguments(
-        toggleGlow: { enabled in
-            let currentHex = FullGramNicknameStyle.colorHex(forPeerId: selfPeerId, selfPeerId: selfPeerId) ?? "#00F5D4"
-            FullGramNicknameStyle.setOwnStyle(peerId: selfPeerId, colorHex: currentHex, glowEnabled: enabled)
-        },
-        openSystemPalette: {
-            if #available(iOS 14.0, *) {
-                let picker = UIColorPickerViewController()
-                picker.supportsAlpha = false
-                if let hex = FullGramNicknameStyle.colorHex(forPeerId: selfPeerId, selfPeerId: selfPeerId),
-                   let rgb = FullGramThemeColors.parse(hex) {
-                    picker.selectedColor = UIColor(rgb: rgb)
-                } else {
-                    picker.selectedColor = UIColor(rgb: 0x00F5D4)
-                }
-                let delegate = FullGramNickColorPickerDelegate { hex in
-                    let glow = FullGramNicknameStyle.glowEnabled(forPeerId: selfPeerId, selfPeerId: selfPeerId)
-                    FullGramNicknameStyle.setOwnStyle(peerId: selfPeerId, colorHex: hex, glowEnabled: glow)
-                }
-                picker.delegate = delegate
-                objc_setAssociatedObject(picker, &fullGramNickColorPickerDelegateKey, delegate, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-                uiState.presentNative?(picker)
-            }
-        },
-        enterHex: {
-            let alert = UIAlertController(title: "Цвет ника (HEX)", message: "Введите цвет в формате #RRGGBB", preferredStyle: .alert)
-            alert.addTextField { tf in
-                tf.text = FullGramNicknameStyle.colorHex(forPeerId: selfPeerId, selfPeerId: selfPeerId) ?? ""
-                tf.placeholder = "#00F5D4"
-                tf.autocapitalizationType = .allCharacters
-                tf.autocorrectionType = .no
-            }
-            alert.addAction(UIAlertAction(title: "Применить", style: .default, handler: { [weak alert] _ in
-                let raw = alert?.textFields?.first?.text ?? ""
-                if let parsed = FullGramThemeColors.parse(raw) {
-                    let hex = String(format: "#%06X", parsed)
-                    let glow = FullGramNicknameStyle.glowEnabled(forPeerId: selfPeerId, selfPeerId: selfPeerId)
-                    FullGramNicknameStyle.setOwnStyle(peerId: selfPeerId, colorHex: hex, glowEnabled: glow)
-                }
-            }))
-            alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
-            uiState.presentNative?(alert)
-        },
-        resetDefault: {
-            FullGramNicknameStyle.setOwnStyle(peerId: selfPeerId, colorHex: nil, glowEnabled: false)
-        },
-        selectSwatch: { hex in
-            let glow = FullGramNicknameStyle.glowEnabled(forPeerId: selfPeerId, selfPeerId: selfPeerId)
-            FullGramNicknameStyle.setOwnStyle(peerId: selfPeerId, colorHex: hex, glowEnabled: glow)
-        }
-    )
-
-    let signal = combineLatest(context.sharedContext.presentationData, refresh.get())
-    |> deliverOnMainQueue
-    |> map { presentationData, _ -> (ItemListControllerState, (ItemListNodeState, Any)) in
-        let currentHex = FullGramNicknameStyle.colorHex(forPeerId: selfPeerId, selfPeerId: selfPeerId)
-        let glow = FullGramNicknameStyle.glowEnabled(forPeerId: selfPeerId, selfPeerId: selfPeerId)
-        var entries: [FullGramNicknameEntry] = [
-            .optionsHeader("НАСТРОЙКА НИКА ДЛЯ ВАШЕГО АККАУНТА"),
-            .glow(glow),
-            .customPalette("Палитра цветов", currentHex ?? "Выбрать"),
-            .customHex("Ввести HEX-код", currentHex ?? "Авто"),
-            .resetColor("Сбросить цвет ника (Стандартный)"),
-            .paletteHeader("ГОТОВЫЕ ЦВЕТА")
-        ]
-        for (idx, option) in FullGramNicknameStyle.palette.enumerated() {
-            let isSelected = currentHex?.caseInsensitiveCompare(option.hex) == .orderedSame
-            entries.append(.swatch(Int32(idx), option, isSelected))
-        }
-        entries.append(.info("Цвет и неоновое свечение привязываются к вашему ID (\(selfPeerId)) и видны другим пользователям FullGram в вашем профиле и списке чатов."))
-
-        let data = ItemListPresentationData(presentationData)
-        let state = ItemListControllerState(
-            presentationData: data,
-            title: .text("Стиль ника"),
-            leftNavigationButton: nil,
-            rightNavigationButton: nil,
-            backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back)
-        )
-        return (state, (ItemListNodeState(presentationData: data, entries: entries, style: .blocks), args))
-    }
-    |> afterDisposed {
-        NotificationCenter.default.removeObserver(observer)
-    }
-
-    let controller = ItemListController(context: context, state: signal)
-    uiState.presentNative = { vc in
-        context.sharedContext.applicationBindings.presentNativeController(vc)
-    }
-    return controller
-}
-
-// MARK: - 3. Приватный режим (режим стримера)
-
-private final class FullGramPrivateModeArguments {
-    let toggleMaster: (Bool) -> Void
-    let toggleHidePreviews: (Bool) -> Void
-    let toggleHideUsername: (Bool) -> Void
-    let toggleHidePhone: (Bool) -> Void
-
-    init(
-        toggleMaster: @escaping (Bool) -> Void,
-        toggleHidePreviews: @escaping (Bool) -> Void,
-        toggleHideUsername: @escaping (Bool) -> Void,
-        toggleHidePhone: @escaping (Bool) -> Void
-    ) {
-        self.toggleMaster = toggleMaster
-        self.toggleHidePreviews = toggleHidePreviews
-        self.toggleHideUsername = toggleHideUsername
-        self.toggleHidePhone = toggleHidePhone
-    }
-}
-
-private enum FullGramPrivateModeEntry: ItemListNodeEntry {
-    case header(String)
-    case master(Bool)
-    case optionsHeader(String)
-    case hidePreviews(Bool)
-    case hideUsername(Bool)
-    case hidePhone(Bool)
-    case footer(String)
-
-    var section: ItemListSectionId {
-        switch self {
-        case .header, .master: return 0
-        case .optionsHeader, .hidePreviews, .hideUsername, .hidePhone, .footer: return 1
-        }
-    }
-
-    var stableId: Int32 {
-        switch self {
-        case .header: return 0
-        case .master: return 1
-        case .optionsHeader: return 10
-        case .hidePreviews: return 11
-        case .hideUsername: return 12
-        case .hidePhone: return 13
-        case .footer: return 14
-        }
-    }
-
-    static func < (lhs: FullGramPrivateModeEntry, rhs: FullGramPrivateModeEntry) -> Bool {
-        return lhs.stableId < rhs.stableId
-    }
-
-    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
-        let args = arguments as! FullGramPrivateModeArguments
-        switch self {
-        case let .header(text):
-            return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
-        case let .master(val):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Приватный режим (режим стримера)", value: val, sectionId: self.section, style: .blocks, updated: args.toggleMaster)
-        case let .optionsHeader(text):
-            return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
-        case let .hidePreviews(val):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Скрывать превью сообщений в чатах", value: val, sectionId: self.section, style: .blocks, updated: args.toggleHidePreviews)
-        case let .hideUsername(val):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Маскировать @username", value: val, sectionId: self.section, style: .blocks, updated: args.toggleHideUsername)
-        case let .hidePhone(val):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Скрывать номер телефона", value: val, sectionId: self.section, style: .blocks, updated: args.toggleHidePhone)
-        case let .footer(text):
-            return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
-        }
-    }
-}
-
-public func fullGramPrivateModeController(context: AccountContext) -> ViewController {
-    let refresh = ValuePromise<Int>(0, ignoreRepeated: false)
-    let version = Atomic<Int>(value: 0)
-    let bump: @Sendable () -> Void = {
-        let next = version.modify { $0 + 1 }
-        refresh.set(next)
-    }
-
-    let observer = NotificationCenter.default.addObserver(
-        forName: FullGramExtras.didChangeNotification,
-        object: nil,
-        queue: .main
-    ) { _ in
-        bump()
-    }
-
-    let args = FullGramPrivateModeArguments(
-        toggleMaster: { FullGramExtras.shared.privateMode = $0 },
-        toggleHidePreviews: { FullGramExtras.shared.privateModeHidePreviews = $0 },
-        toggleHideUsername: { FullGramExtras.shared.privateModeHideUsername = $0 },
-        toggleHidePhone: { FullGramExtras.shared.hidePhoneNumber = $0 }
-    )
-
-    let signal = combineLatest(context.sharedContext.presentationData, refresh.get())
-    |> deliverOnMainQueue
-    |> map { presentationData, _ -> (ItemListControllerState, (ItemListNodeState, Any)) in
-        let extras = FullGramExtras.shared
-        let entries: [FullGramPrivateModeEntry] = [
-            .header("ЗАЩИТА ПРИ ЗАПИСИ И ДЕМОНСТРАЦИИ ЭКРАНА"),
-            .master(extras.privateMode),
-            .optionsHeader("ЧТО СКРЫВАТЬ ВО ВРЕМЯ ЗАХВАТА ЭКРАНА"),
-            .hidePreviews(extras.privateModeHidePreviews),
-            .hideUsername(extras.privateModeHideUsername),
-            .hidePhone(extras.hidePhoneNumber),
-            .footer("Скрытие активируется автоматически только во время записи видео с экрана, демонстрации экрана или после скриншота. «Скрывать превью сообщений в чатах» заменяет текст последнего сообщения в списке чатов на заглушку.")
-        ]
-
-        let data = ItemListPresentationData(presentationData)
-        let state = ItemListControllerState(
-            presentationData: data,
-            title: .text("Приватный режим"),
-            leftNavigationButton: nil,
-            rightNavigationButton: nil,
-            backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back)
-        )
-        return (state, (ItemListNodeState(presentationData: data, entries: entries, style: .blocks), args))
-    }
-    |> afterDisposed {
-        NotificationCenter.default.removeObserver(observer)
-    }
-
-    return ItemListController(context: context, state: signal)
 }

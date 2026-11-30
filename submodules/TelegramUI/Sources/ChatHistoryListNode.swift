@@ -4223,6 +4223,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             }
         }
         
+        var interactiveDeleteStableIds = Set<UInt32>()
         var expiredMessageStableIds = Set<UInt32>()
         if let previousHistoryView = self.historyView, transition.options.contains(.AnimateInsertion) {
             var existingStableIds = Set<UInt32>()
@@ -4268,7 +4269,9 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                                 expiredMessageStableIds.insert(message.stableId)
                             }
                         } else {
-                            maybeRemovedInteractivelyMessageIds.append((message.stableId, message.id))
+                            for (member, _) in messages {
+                                maybeRemovedInteractivelyMessageIds.append((member.stableId, member.id))
+                            }
                         }
                     }
                 default:
@@ -4283,12 +4286,9 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 }
             }
             for id in self.context.engine.messages.synchronouslyIsMessageDeletedInteractively(ids: testIds) {
-                if id.namespace == Namespaces.Message.ScheduledCloud {
-                    continue
-                }
                 inner: for (stableId, listId) in maybeRemovedInteractivelyMessageIds {
                     if listId == id {
-                        expiredMessageStableIds.insert(stableId)
+                        interactiveDeleteStableIds.insert(stableId)
                         break inner
                     }
                 }
@@ -4296,7 +4296,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             for id in self.ignoreMessageIds {
                 inner: for (stableId, listId) in maybeRemovedInteractivelyMessageIds {
                     if listId == id {
-                        expiredMessageStableIds.insert(stableId)
+                        interactiveDeleteStableIds.insert(stableId)
                         break inner
                     }
                 }
@@ -4304,6 +4304,50 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         }
         self.currentDeleteAnimationCorrelationIds.formUnion(expiredMessageStableIds)
         
+        let effectSettings = FullGramExtras.shared
+        let deleteStyle = interactiveDeleteStableIds.count > 1
+            ? (effectSettings.batchDeleteAnimationStyle ?? effectSettings.deleteAnimationStyle)
+            : effectSettings.deleteAnimationStyle
+        if !interactiveDeleteStableIds.isEmpty, self.allowDustEffect, deleteStyle != .none, !UIAccessibility.isReduceMotionEnabled, self.view.window != nil {
+            let hostView = UIView(frame: self.bounds)
+            hostView.isUserInteractionEnabled = false
+            hostView.clipsToBounds = true
+            if self.rotated {
+                hostView.transform = CGAffineTransform(rotationAngle: .pi)
+            }
+            self.view.addSubview(hostView)
+
+            var snapshots: [(view: UIView, frameInHost: CGRect)] = []
+            self.forEachItemNode { node in
+                guard snapshots.count < 6, let node = node as? ChatMessageItemView,
+                      let item = node.item, node.bounds.height <= 1800.0,
+                      item.content.contains(where: { interactiveDeleteStableIds.contains($0.0.stableId) }) else {
+                    return
+                }
+                if let bubble = node as? ChatMessageBubbleItemNode, bubble.isServiceLikeMessage() {
+                    return
+                }
+                guard let (image, subFrame) = node.makeContentSnapshot() else {
+                    return
+                }
+                let frame = node.layer.convert(subFrame, to: hostView.layer)
+                guard !frame.isEmpty, frame.intersects(hostView.bounds) else {
+                    return
+                }
+                snapshots.append((view: UIImageView(image: image), frameInHost: frame))
+                node.isHidden = true
+            }
+
+            if snapshots.isEmpty {
+                hostView.removeFromSuperview()
+            } else {
+                FullGramPaperTrashAnimator.animateDelete(snapshots: snapshots, in: hostView, styleRaw: deleteStyle.rawValue, speed: effectSettings.deleteAnimationSpeed, strength: effectSettings.deleteAnimationStrength)
+                Queue.mainQueue().after(1.6) { [weak hostView] in
+                    hostView?.removeFromSuperview()
+                }
+            }
+        }
+
         var appliedDeleteAnimationCorrelationIds = Set<UInt32>()
         if !self.currentDeleteAnimationCorrelationIds.isEmpty && self.allowDustEffect {
             var foundItemNodes: [ChatMessageItemView] = []

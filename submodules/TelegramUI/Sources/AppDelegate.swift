@@ -266,6 +266,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     private var fullGramRestartGenerationValue: Int = 0
     private var fullGramFontRestartObserver: NSObjectProtocol?
     private var fullGramRestartOverlayView: UIView?
+    private weak var fullGramAgreementView: FullGramAgreementView?
     private var fullGramBetaObserver: NSObjectProtocol?
     private var fullGramPendingBetaCode: String?
     
@@ -454,6 +455,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         }
         self.window = window
         self.nativeWindow = window
+        self.presentFullGramAgreementIfNeeded()
         
         hostView.containerView.layer.addSublayer(MetalEngine.shared.rootLayer)
         // On the first start after an update, compile the pipelines that would otherwise stall their first use.
@@ -1902,6 +1904,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
 
         self.mainWindow?.updateDeviceMetrics()
         self.window?.makeKeyAndVisible()
+        self.presentFullGramAgreementIfNeeded()
 
         for context in connectionOptions.urlContexts {
             let url = context.url
@@ -2897,6 +2900,26 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
 
     @MainActor
+    private func presentFullGramAgreementIfNeeded() {
+        let key = "fullgram.acceptedAgreementVersion"
+        let version = 1
+        guard let window = self.window,
+              UserDefaults.standard.integer(forKey: key) < version else { return }
+        if let existing = self.fullGramAgreementView, existing.superview === window {
+            window.bringSubviewToFront(existing)
+            return
+        }
+        let agreement = FullGramAgreementView()
+        agreement.frame = window.bounds
+        agreement.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        agreement.onAccept = {
+            UserDefaults.standard.set(version, forKey: key)
+        }
+        window.addSubview(agreement)
+        self.fullGramAgreementView = agreement
+    }
+
+    @MainActor
     private func updateFullGramBetaGate() {
         // FullGram features are gated inside FullGram settings & Economy rows;
         // Telegram core UI stays usable so testers can tap invite links directly in chats.
@@ -3835,5 +3858,122 @@ private final class NavigationBarOverflowMenuReferenceSource: ContextReferenceCo
 
     func transitionInfo() -> ContextControllerReferenceViewInfo? {
         return ContextControllerReferenceViewInfo(referenceView: self.sourceView, contentAreaInScreenSpace: mainWindowScreenBounds)
+    }
+}
+
+
+@MainActor
+private final class FullGramAgreementView: UIView, UIScrollViewDelegate {
+    private let scroll = UIScrollView()
+    private let acceptButton = UIButton(type: .system)
+    private var reachedEnd = false
+    var onAccept: (() -> Void)?
+
+    init() {
+        super.init(frame: .zero)
+        self.backgroundColor = .systemBackground
+        self.accessibilityViewIsModal = true
+        let russian = Locale.preferredLanguages.first?.hasPrefix("ru") ?? false
+        let title = UILabel()
+        title.text = russian ? "Соглашение FullGram" : "FullGram User Agreement"
+        title.font = .preferredFont(forTextStyle: .title2)
+        title.adjustsFontForContentSizeCategory = true
+        title.numberOfLines = 0
+        title.accessibilityTraits.insert(.header)
+
+        let sections: [(String, String)] = russian ? [
+            ("О FullGram", "Это соглашение описывает условия использования FullGram и его дополнительных функций. Пользуйтесь приложением законно и уважайте приватность других людей."),
+            ("Безопасность аккаунта", "Храните коды входа, пароли и данные восстановления в тайне. Проверяйте активные сеансы и используйте двухэтапную защиту. FullGram не гарантирует защиту от взлома, фишинга или доступа третьих лиц."),
+            ("Ограничение ответственности", "FullGram предоставляется «как есть». В пределах, допустимых применимым законом, команда FullGram не отвечает за убытки из-за действий третьих лиц, компрометации аккаунта, сбоев сторонних сервисов или утраты данных. Условия не ограничивают права и ответственность, которые нельзя исключить по закону."),
+            ("Визуальные функции", "Кошелёк, карточки Gram и звёзд и кастомные NFT FullGram — элементы оформления. Они не создают и не передают деньги, криптовалюту, Telegram Stars или права на активы. Записи нельзя вывести, обменять или использовать для оплаты."),
+            ("Хранение данных", "Закладки, часть настроек и визуальные балансы хранятся на устройстве. При включённой синхронизации оформление профиля и идентификатор аккаунта могут передаваться серверу FullGram."),
+            ("Принятие", "Кнопка принятия доступна после просмотра всего текста. Версия принятого соглашения сохраняется на этом устройстве.")
+        ] : [
+            ("About FullGram", "This agreement covers the use of FullGram and its additional features. Use the app lawfully and respect other people's privacy."),
+            ("Account security", "Keep login codes, passwords and recovery details private. Review active sessions and use two-step verification. FullGram does not guarantee protection against account compromise, phishing or third-party access."),
+            ("Limitation of liability", "FullGram is provided as is. To the extent permitted by applicable law, the FullGram team is not liable for losses caused by third-party actions, account compromise, third-party service outages or loss of data. These terms do not limit any rights or liabilities that cannot be excluded by law."),
+            ("Visual features", "The FullGram wallet, Gram and Stars cards, and custom FullGram NFTs are visual features. They do not create or transfer money, cryptocurrency, Telegram Stars or ownership rights. Entries cannot be withdrawn, exchanged or used for payment."),
+            ("Data storage", "Bookmarks, certain settings and visual balances are stored on this device. When sync is enabled, profile appearance and your account identifier may be sent to the FullGram service."),
+            ("Acceptance", "You can accept after reaching the end of the text. The accepted version is stored on this device.")
+        ]
+
+        self.scroll.translatesAutoresizingMaskIntoConstraints = false
+        self.scroll.delegate = self
+        self.scroll.alwaysBounceVertical = false
+        self.addSubview(self.scroll)
+        let text = UIStackView()
+        text.translatesAutoresizingMaskIntoConstraints = false
+        text.axis = .vertical
+        text.spacing = 12.0
+        self.scroll.addSubview(text)
+        text.addArrangedSubview(title)
+        for (heading, body) in sections {
+            let header = UILabel()
+            header.text = heading
+            header.font = .preferredFont(forTextStyle: .headline)
+            header.adjustsFontForContentSizeCategory = true
+            header.numberOfLines = 0
+            header.accessibilityTraits.insert(.header)
+            text.addArrangedSubview(header)
+
+            let paragraph = UILabel()
+            paragraph.text = body
+            paragraph.font = .preferredFont(forTextStyle: .body)
+            paragraph.adjustsFontForContentSizeCategory = true
+            paragraph.textColor = .secondaryLabel
+            paragraph.numberOfLines = 0
+            text.addArrangedSubview(paragraph)
+        }
+
+        var config = UIButton.Configuration.filled()
+        config.title = russian ? "Принять и продолжить" : "Accept and Continue"
+        self.acceptButton.configuration = config
+        self.acceptButton.translatesAutoresizingMaskIntoConstraints = false
+        self.acceptButton.isEnabled = false
+        self.acceptButton.addTarget(self, action: #selector(self.accept), for: .touchUpInside)
+        self.addSubview(self.acceptButton)
+
+        NSLayoutConstraint.activate([
+            self.scroll.topAnchor.constraint(equalTo: self.safeAreaLayoutGuide.topAnchor),
+            self.scroll.leadingAnchor.constraint(equalTo: self.safeAreaLayoutGuide.leadingAnchor),
+            self.scroll.trailingAnchor.constraint(equalTo: self.safeAreaLayoutGuide.trailingAnchor),
+            self.scroll.bottomAnchor.constraint(equalTo: self.acceptButton.topAnchor, constant: -12.0),
+            self.acceptButton.leadingAnchor.constraint(equalTo: self.safeAreaLayoutGuide.leadingAnchor, constant: 20.0),
+            self.acceptButton.trailingAnchor.constraint(equalTo: self.safeAreaLayoutGuide.trailingAnchor, constant: -20.0),
+            self.acceptButton.bottomAnchor.constraint(equalTo: self.safeAreaLayoutGuide.bottomAnchor, constant: -12.0),
+            self.acceptButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 48.0),
+            text.topAnchor.constraint(equalTo: self.scroll.contentLayoutGuide.topAnchor, constant: 24.0),
+            text.bottomAnchor.constraint(equalTo: self.scroll.contentLayoutGuide.bottomAnchor, constant: -24.0),
+            text.leadingAnchor.constraint(equalTo: self.scroll.contentLayoutGuide.leadingAnchor, constant: 20.0),
+            text.trailingAnchor.constraint(equalTo: self.scroll.contentLayoutGuide.trailingAnchor, constant: -20.0),
+            text.widthAnchor.constraint(equalTo: self.scroll.frameLayoutGuide.widthAnchor, constant: -40.0)
+        ])
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        self.updateAcceptance()
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        self.updateAcceptance()
+    }
+
+    private func updateAcceptance() {
+        let height = self.scroll.bounds.height
+        let contentHeight = self.scroll.contentSize.height
+        guard height > 0, contentHeight > 0 else { return }
+        if self.scroll.contentOffset.y + height >= contentHeight - 1.0 {
+            self.reachedEnd = true
+        }
+        self.acceptButton.isEnabled = self.reachedEnd
+    }
+
+    @objc private func accept() {
+        guard self.reachedEnd else { return }
+        self.onAccept?()
+        self.removeFromSuperview()
     }
 }

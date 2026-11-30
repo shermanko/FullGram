@@ -667,7 +667,7 @@ private func buildFullGramSearchCatalog() -> [FullGramSearchItem] {
         ),
         FullGramSearchItem(
             id: 88,
-            title: "Кошелёк Gram, Звёзды, Подарки NFT и Fragment",
+            title: "Визуальный кошелёк FullGram, подарки и Fragment",
             subtitle: "Панель → Кошелёк и Fragment",
             keywords: "кошелек gram ton звезды stars подарок nft апгрейд upgrade кастомные номера +888 юзернейм fragment",
             destination: { fullGramEconomyHubController(context: $0) }
@@ -707,13 +707,6 @@ private func buildFullGramSearchCatalog() -> [FullGramSearchItem] {
             keywords: "автоответчик уведомление главный экран push пуш",
             toggle: ({ FullGramAutoResponderSettings.shared.notifyOnHomeScreen }, { FullGramAutoResponderSettings.shared.notifyOnHomeScreen = $0 })
         ),
-        FullGramSearchItem(
-            id: 94,
-            title: "10 умных функций FullGram",
-            subtitle: "Основное",
-            keywords: "фокус очистка ссылок раскладка типографика инкогнито закладки свайп",
-            destination: { fullGramSmartFeaturesController(context: $0) }
-        )
     ]
 }
 
