@@ -1208,6 +1208,134 @@ func fullGramPrivacyCategoryController(context: AccountContext) -> ViewControlle
     return controller
 }
 
+// MARK: - 3. Приватный режим (режим стримера)
+
+private final class FullGramPrivateModeArguments {
+    let toggleMaster: (Bool) -> Void
+    let toggleHidePreviews: (Bool) -> Void
+    let toggleHideUsername: (Bool) -> Void
+    let toggleHidePhone: (Bool) -> Void
+
+    init(
+        toggleMaster: @escaping (Bool) -> Void,
+        toggleHidePreviews: @escaping (Bool) -> Void,
+        toggleHideUsername: @escaping (Bool) -> Void,
+        toggleHidePhone: @escaping (Bool) -> Void
+    ) {
+        self.toggleMaster = toggleMaster
+        self.toggleHidePreviews = toggleHidePreviews
+        self.toggleHideUsername = toggleHideUsername
+        self.toggleHidePhone = toggleHidePhone
+    }
+}
+
+private enum FullGramPrivateModeEntry: ItemListNodeEntry {
+    case header(String)
+    case master(Bool)
+    case optionsHeader(String)
+    case hidePreviews(Bool)
+    case hideUsername(Bool)
+    case hidePhone(Bool)
+    case footer(String)
+
+    var section: ItemListSectionId {
+        switch self {
+        case .header, .master: return 0
+        case .optionsHeader, .hidePreviews, .hideUsername, .hidePhone, .footer: return 1
+        }
+    }
+
+    var stableId: Int32 {
+        switch self {
+        case .header: return 0
+        case .master: return 1
+        case .optionsHeader: return 10
+        case .hidePreviews: return 11
+        case .hideUsername: return 12
+        case .hidePhone: return 13
+        case .footer: return 14
+        }
+    }
+
+    static func < (lhs: FullGramPrivateModeEntry, rhs: FullGramPrivateModeEntry) -> Bool {
+        return lhs.stableId < rhs.stableId
+    }
+
+    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
+        let args = arguments as! FullGramPrivateModeArguments
+        switch self {
+        case let .header(text):
+            return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+        case let .master(val):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Приватный режим (режим стримера)", value: val, sectionId: self.section, style: .blocks, updated: args.toggleMaster)
+        case let .optionsHeader(text):
+            return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+        case let .hidePreviews(val):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Скрывать превью сообщений в чатах", value: val, sectionId: self.section, style: .blocks, updated: args.toggleHidePreviews)
+        case let .hideUsername(val):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Маскировать @username", value: val, sectionId: self.section, style: .blocks, updated: args.toggleHideUsername)
+        case let .hidePhone(val):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Скрывать номер телефона", value: val, sectionId: self.section, style: .blocks, updated: args.toggleHidePhone)
+        case let .footer(text):
+            return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+        }
+    }
+}
+
+private func fullGramPrivateModeController(context: AccountContext) -> ViewController {
+    let refresh = ValuePromise<Int>(0, ignoreRepeated: false)
+    let version = Atomic<Int>(value: 0)
+    let bump: @Sendable () -> Void = {
+        let next = version.modify { $0 + 1 }
+        refresh.set(next)
+    }
+
+    let observer = NotificationCenter.default.addObserver(
+        forName: FullGramExtras.didChangeNotification,
+        object: nil,
+        queue: .main
+    ) { _ in
+        bump()
+    }
+
+    let args = FullGramPrivateModeArguments(
+        toggleMaster: { FullGramExtras.shared.privateMode = $0 },
+        toggleHidePreviews: { FullGramExtras.shared.privateModeHidePreviews = $0 },
+        toggleHideUsername: { FullGramExtras.shared.privateModeHideUsername = $0 },
+        toggleHidePhone: { FullGramExtras.shared.hidePhoneNumber = $0 }
+    )
+
+    let signal = combineLatest(context.sharedContext.presentationData, refresh.get())
+    |> deliverOnMainQueue
+    |> map { presentationData, _ -> (ItemListControllerState, (ItemListNodeState, Any)) in
+        let extras = FullGramExtras.shared
+        let entries: [FullGramPrivateModeEntry] = [
+            .header("ЗАЩИТА ПРИ ЗАПИСИ И ДЕМОНСТРАЦИИ ЭКРАНА"),
+            .master(extras.privateMode),
+            .optionsHeader("ЧТО СКРЫВАТЬ ВО ВРЕМЯ ЗАХВАТА ЭКРАНА"),
+            .hidePreviews(extras.privateModeHidePreviews),
+            .hideUsername(extras.privateModeHideUsername),
+            .hidePhone(extras.hidePhoneNumber),
+            .footer("При записи или демонстрации экрана приватный режим скрывает номер телефона и выбранные данные. Номер можно скрывать отдельно, если приватный режим выключен. Обнаружение скриншота не скрывает данные на уже сохранённом снимке.")
+        ]
+
+        let data = ItemListPresentationData(presentationData)
+        let state = ItemListControllerState(
+            presentationData: data,
+            title: .text("Приватный режим"),
+            leftNavigationButton: nil,
+            rightNavigationButton: nil,
+            backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back)
+        )
+        return (state, (ItemListNodeState(presentationData: data, entries: entries, style: .blocks), args))
+    }
+    |> afterDisposed {
+        NotificationCenter.default.removeObserver(observer)
+    }
+
+    return ItemListController(context: context, state: signal)
+}
+
 private enum FullGramActivityExtraToggle: Int32 {
     case alwaysOnline = 1
     case confirmCalls = 2
