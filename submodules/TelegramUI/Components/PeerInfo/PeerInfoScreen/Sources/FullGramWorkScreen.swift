@@ -137,7 +137,6 @@ private nonisolated(unsafe) var activeWorkFilePickerDelegate: FullGramWorkFilePi
 
 public func fullGramWorkController(context: AccountContext) -> ViewController {
     var pushImpl: ((ViewController) -> Void)?
-    var presentControllerImpl: ((ViewController) -> Void)?
     var presentNativeImpl: ((UIViewController) -> Void)?
 
     let changed = ValuePromise<Int>(0, ignoreRepeated: false)
@@ -275,7 +274,6 @@ public func fullGramWorkController(context: AccountContext) -> ViewController {
 
     let controller = ItemListController(context: context, state: signal)
     pushImpl = { [weak controller] c in controller?.push(c) }
-    presentControllerImpl = { [weak controller] c in controller?.present(c, in: .window(.root)) }
     presentNativeImpl = { [weak controller] vc in controller?.present(vc, animated: true) }
     return controller
 }

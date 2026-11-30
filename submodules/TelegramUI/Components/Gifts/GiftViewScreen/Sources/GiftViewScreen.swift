@@ -1036,7 +1036,9 @@ private final class GiftViewSheetContent: CombinedComponent {
                         guard let self else {
                             return
                         }
-                        if let controller, let deleteGift = controller.deleteGift {
+                        if case let .slug(slug) = reference, slug.lowercased().hasPrefix("fullgram-") {
+                            let _ = self.context.engine.payments.deleteStarGift(reference: reference).startStandalone()
+                        } else if let controller, let deleteGift = controller.deleteGift {
                             controller.actionsAfterDismiss.append({
                                 deleteGift(reference)
                             })
@@ -2213,14 +2215,17 @@ private final class GiftViewSheetContent: CombinedComponent {
                     } else if uniqueGiftForPin.slug.lowercased().hasPrefix("fullgram-"),
                               case let .peerId(ownerId) = uniqueGiftForPin.owner,
                               ownerId == self.context.account.peerId {
-                        let pinnedToTop = arguments.pinnedToTop ?? true
+                        let pinnedToTop = arguments.pinnedToTop ?? false
                         items.append(.action(ContextMenuActionItem(text: pinnedToTop ? strings.PeerInfo_Gifts_Context_Unpin : strings.PeerInfo_Gifts_Context_Pin, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: pinnedToTop ? "Chat/Context Menu/Unpin" : "Chat/Context Menu/Pin"), color: theme.contextMenu.primaryColor) }, action: { [weak self, weak controller] c, _ in
                             c?.dismiss(completion: { [weak self, weak controller] in
                                 guard let self, let controller else { return }
                                 let nextPinned = !pinnedToTop
                                 let rawId = self.context.account.peerId.id._internalGetInt64Value()
-                                let updated = FullGramGrantedNFTStore.shared.setPinnedLocal(peerId: rawId, slug: uniqueGiftForPin.slug, pinned: nextPinned)
-                                FullGramGrantedNFTStore.shared.onServerNFTAction?(rawId, rawId, nil, updated?.id ?? "", uniqueGiftForPin.slug, nextPinned ? "pin" : "unpin", nil, nil, nil, nil, nil)
+                                guard let updated = FullGramGrantedNFTStore.shared.setPinnedLocal(peerId: rawId, slug: uniqueGiftForPin.slug, pinned: nextPinned) else {
+                                    return
+                                }
+                                FullGramGrantedNFTStore.shared.onServerNFTAction?(rawId, rawId, nil, updated.id, uniqueGiftForPin.slug, nextPinned ? "pin" : "unpin", nil, nil, nil, nil, nil)
+                                self.updated(transition: .immediate)
                                 controller.profileGiftsContext?.reload()
                                 let toastText = nextPinned ? strings.Gift_Displayed_NewText : strings.PeerInfo_Gifts_ToastUnpinned_Text
                                 controller.present(UndoOverlayController(presentationData: presentationData, content: .succeed(text: toastText, timeout: 3.0, customUndoText: nil), elevatedLayout: false, action: { _ in return false }), in: .current)

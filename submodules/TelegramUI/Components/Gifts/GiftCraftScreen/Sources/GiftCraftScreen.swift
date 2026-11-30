@@ -273,8 +273,12 @@ private final class CraftGiftPageContent: Component {
                     var items: [GiftItem] = []
                     var map: [Int64: GiftItem] = self.giftMap
                     var foundInitial = false
+                    let isFullGramCraft = component.gift.slug.lowercased().hasPrefix("fullgram-")
                     for gift in state.gifts {
                         guard let reference = gift.reference, case let .unique(uniqueGift) = gift.gift else {
+                            continue
+                        }
+                        guard uniqueGift.slug.lowercased().hasPrefix("fullgram-") == isFullGramCraft else {
                             continue
                         }
                         let giftItem = GiftItem(

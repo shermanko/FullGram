@@ -469,45 +469,12 @@ public final class FullGramGrantedNFTStore: @unchecked Sendable {
 
     public func setPinnedSlugsLocal(peerId: Int64, pinnedSlugs: Set<String>) {
         let lowerPinned = Set(pinnedSlugs.map { $0.lowercased() })
-        var changedIds: [(String, Bool, Bool)] = []
-        self.lock.lock()
-        for key in Self.candidatePeerIds(for: peerId) {
-            if var list = self.localUsersById[key] {
-                for idx in list.indices {
-                    let gidStr = list[idx].numericGiftId.map(String.init) ?? list[idx].giftId
-                    let s = "fullgram-\(gidStr)-\(list[idx].number)".lowercased()
-                    let shouldPin = lowerPinned.contains(s)
-                    if list[idx].pinned != shouldPin {
-                        list[idx].pinned = shouldPin
-                        if shouldPin { list[idx].hidden = false }
-                        changedIds.append((list[idx].id, list[idx].pinned, list[idx].hidden))
-                    }
-                }
-                self.localUsersById[key] = list
-            }
-            if var sList = self.serverUsersById[key] {
-                for idx in sList.indices {
-                    let gidStr = sList[idx].numericGiftId.map(String.init) ?? sList[idx].giftId
-                    let s = "fullgram-\(gidStr)-\(sList[idx].number)".lowercased()
-                    let shouldPin = lowerPinned.contains(s)
-                    if sList[idx].pinned != shouldPin {
-                        sList[idx].pinned = shouldPin
-                        if shouldPin { sList[idx].hidden = false }
-                        changedIds.append((sList[idx].id, sList[idx].pinned, sList[idx].hidden))
-                    }
-                }
-                self.serverUsersById[key] = sList
-            }
-        }
-        self.saveLocalItemsLocked()
-        self.rebuildCombinedLocked()
-        self.lock.unlock()
-        for (entryId, p, h) in changedIds where entryId.hasPrefix("eco_") {
-            FullGramEconomy.shared.syncOwnedGiftStateFromProfile(ecoEntryId: String(entryId.dropFirst(4)), pinned: p, hidden: h)
-        }
-        if !changedIds.isEmpty {
-            DispatchQueue.main.async {
-                NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
+        for gift in self.gifts(forPeerId: peerId) {
+            guard let giftId = gift.numericGiftId else { continue }
+            let slug = "FullGram-\(giftId)-\(gift.number)"
+            let pinned = lowerPinned.contains(slug.lowercased())
+            if gift.pinned != pinned, let updated = self.setPinnedLocal(peerId: peerId, slug: slug, pinned: pinned) {
+                self.onServerNFTAction?(peerId, peerId, nil, updated.id, slug, pinned ? "pin" : "unpin", nil, nil, nil, nil, nil)
             }
         }
     }

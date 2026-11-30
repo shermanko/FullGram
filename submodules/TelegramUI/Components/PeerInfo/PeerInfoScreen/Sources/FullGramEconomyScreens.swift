@@ -327,7 +327,6 @@ func fullGramPresentGrantEconomyMenu(
 
 public func fullGramEconomyHubController(context: AccountContext) -> ViewController {
     var pushImpl: ((ViewController) -> Void)?
-    var presentControllerImpl: ((ViewController) -> Void)?
     var presentNativeImpl: ((UIViewController) -> Void)?
 
     let changed = ValuePromise<Int>(0, ignoreRepeated: false)
@@ -587,7 +586,6 @@ public func fullGramEconomyHubController(context: AccountContext) -> ViewControl
 
     let controller = ItemListController(context: context, state: signal)
     pushImpl = { [weak controller] c in controller?.push(c) }
-    presentControllerImpl = { [weak controller] c in controller?.present(c, in: .window(.root)) }
     presentNativeImpl = { [weak controller] vc in
         if let pop = vc.popoverPresentationController, let view = controller?.view {
             pop.sourceView = view
@@ -688,7 +686,6 @@ public func fullGramGiftMarketController(
     targetPeerName: String?
 ) -> ViewController {
     var pushImpl: ((ViewController) -> Void)?
-    var presentControllerImpl: ((ViewController) -> Void)?
     var presentNativeImpl: ((UIViewController) -> Void)?
 
     let initialRecipient = FullGramGiftRecipient(
@@ -896,7 +893,6 @@ public func fullGramGiftMarketController(
 
     let controller = ItemListController(context: context, state: signal)
     pushImpl = { [weak controller] c in controller?.push(c) }
-    presentControllerImpl = { [weak controller] c in controller?.present(c, in: .window(.root)) }
     presentNativeImpl = { [weak controller] vc in
         if let pop = vc.popoverPresentationController, let view = controller?.view {
             pop.sourceView = view
@@ -978,7 +974,6 @@ private enum FullGramMyGiftsEntry: ItemListNodeEntry {
 
 public func fullGramMyGiftsAndUpgradesController(context: AccountContext, peerId: EnginePeer.Id) -> ViewController {
     var pushImpl: ((ViewController) -> Void)?
-    var presentControllerImpl: ((ViewController) -> Void)?
     var presentNativeImpl: ((UIViewController) -> Void)?
     let changed = ValuePromise<Int>(0, ignoreRepeated: false)
     let version = Atomic<Int>(value: 0)
@@ -1088,7 +1083,6 @@ public func fullGramMyGiftsAndUpgradesController(context: AccountContext, peerId
 
     let controller = ItemListController(context: context, state: signal)
     pushImpl = { [weak controller] c in controller?.push(c) }
-    presentControllerImpl = { [weak controller] c in controller?.present(c, in: .window(.root)) }
     presentNativeImpl = { [weak controller] vc in
         if let pop = vc.popoverPresentationController, let view = controller?.view {
             pop.sourceView = view
@@ -1510,7 +1504,6 @@ private enum FullGramNumbersEntry: ItemListNodeEntry {
 
 public func fullGramCollectibleNumbersController(context: AccountContext) -> ViewController {
     var pushImpl: ((ViewController) -> Void)?
-    var presentControllerImpl: ((ViewController) -> Void)?
     var presentNativeImpl: ((UIViewController) -> Void)?
     let selfRawId = context.account.peerId.id._internalGetInt64Value()
     FullGramEconomy.shared.refreshCloudNow(selfPeerId: selfRawId) { _ in }
@@ -1633,7 +1626,6 @@ public func fullGramCollectibleNumbersController(context: AccountContext) -> Vie
 
     let controller = ItemListController(context: context, state: signal)
     pushImpl = { [weak controller] c in controller?.push(c) }
-    presentControllerImpl = { [weak controller] c in controller?.present(c, in: .window(.root)) }
     presentNativeImpl = { [weak controller] vc in
         if let pop = vc.popoverPresentationController, let view = controller?.view {
             pop.sourceView = view
@@ -1699,7 +1691,6 @@ private enum FullGramUsernamesEntry: ItemListNodeEntry {
 
 public func fullGramCollectibleUsernamesController(context: AccountContext) -> ViewController {
     var pushImpl: ((ViewController) -> Void)?
-    var presentControllerImpl: ((ViewController) -> Void)?
     var presentNativeImpl: ((UIViewController) -> Void)?
     let selfRawId = context.account.peerId.id._internalGetInt64Value()
     FullGramEconomy.shared.refreshCloudNow(selfPeerId: selfRawId) { _ in }
@@ -1837,7 +1828,6 @@ public func fullGramCollectibleUsernamesController(context: AccountContext) -> V
 
     let controller = ItemListController(context: context, state: signal)
     pushImpl = { [weak controller] c in controller?.push(c) }
-    presentControllerImpl = { [weak controller] c in controller?.present(c, in: .window(.root)) }
     presentNativeImpl = { [weak controller] vc in
         if let pop = vc.popoverPresentationController, let view = controller?.view {
             pop.sourceView = view

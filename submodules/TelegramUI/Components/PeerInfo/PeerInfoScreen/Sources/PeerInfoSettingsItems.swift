@@ -539,7 +539,6 @@ func settingsEditingItems(data: PeerInfoScreenData?, state: PeerInfoState, conte
     }
     let isAdminUser = fullGramCanOpenAdmin(context: context)
     let isSelfSponsor = !isAdminUser && fullGramIsSelfSponsor(context: context)
-    let isSelfSponsorPlus = !isAdminUser && fullGramIsSelfSponsorPlus(context: context)
     if (isAdminUser || isSelfSponsor), let peer = data.peer {
         let ru = presentationData.strings.baseLanguageCode.hasPrefix("ru")
         let badgePeerId = peer.id.toInt64()

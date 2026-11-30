@@ -2595,6 +2595,12 @@ private final class ProfileGiftsContextImpl {
     }
     
     func deleteStarGift(reference: StarGiftReference) {
+        if case let .slug(slug) = reference, slug.lowercased().hasPrefix("fullgram-") {
+            if self.peerId == self.account.peerId {
+                let _ = _internal_deleteStarGift(account: self.account, reference: reference).startStrict()
+            }
+            return
+        }
         self.actionDisposable.set(
             _internal_deleteStarGift(account: self.account, reference: reference).startStrict()
         )
@@ -3371,8 +3377,10 @@ public final class ProfileGiftsContext {
                 return state
             }
             var updated = state
-            updated.gifts = freshGranted + state.gifts
-            updated.filteredGifts = freshGranted + state.filteredGifts
+            let visibleGifts = freshGranted + state.gifts
+            let filteredGifts = freshGranted + state.filteredGifts
+            updated.gifts = visibleGifts.filter { $0.pinnedToTop } + visibleGifts.filter { !$0.pinnedToTop }
+            updated.filteredGifts = filteredGifts.filter { $0.pinnedToTop } + filteredGifts.filter { !$0.pinnedToTop }
             if let count = state.count {
                 updated.count = count + Int32(freshGranted.count)
             } else {
@@ -3839,41 +3847,25 @@ func _internal_craftStarGift(account: Account, references: [StarGiftReference]) 
     }
     if !fgSlugs.isEmpty {
         let rawActorId = account.peerId.id._internalGetInt64Value()
+        let ownedGifts = FullGramGrantedNFTStore.shared.gifts(forPeerId: rawActorId)
+        let selectedGifts = fgSlugs.compactMap { slug in
+            ownedGifts.first { item in
+                guard let giftId = item.numericGiftId else { return false }
+                return "FullGram-\(giftId)-\(item.number)".caseInsensitiveCompare(slug) == .orderedSame
+            }
+        }
+        guard fgSlugs.count == references.count, (1 ... 4).contains(fgSlugs.count),
+              selectedGifts.count == fgSlugs.count, Set(selectedGifts.map(\.id)).count == fgSlugs.count,
+              let gid = selectedGifts.first?.numericGiftId, selectedGifts.allSatisfy({ $0.numericGiftId == gid }) else {
+            return .fail(.unavailable)
+        }
         let firstSlug = fgSlugs[0]
-        var baseGiftId: Int64?
-        for s in fgSlugs {
-            if let matched = FullGramGrantedNFTStore.shared.findBySlug(s), let gid = matched.nft.numericGiftId {
-                baseGiftId = gid
-                break
-            }
-            let parts = s.split(separator: "-")
-            if parts.count == 3, let gid = Int64(parts[1]), gid > 0 {
-                baseGiftId = gid
-                break
-            }
-        }
-        guard let gid = baseGiftId else {
-            return .fail(.craftFailed)
-        }
-        let chancePermille = min(1000, fgSlugs.count * 250)
-        let succeeded = Int.random(in: 1 ... 1000) <= chancePermille
-        for extraSlug in fgSlugs.dropFirst() {
-            if let removed = FullGramGrantedNFTStore.shared.removeBySlugLocal(peerId: rawActorId, slug: extraSlug) {
-                FullGramGrantedNFTStore.shared.onServerNFTAction?(rawActorId, rawActorId, nil, removed.id, extraSlug, "delete", nil, nil, nil, nil, nil)
-            }
-        }
-        guard succeeded else {
-            if let removed = FullGramGrantedNFTStore.shared.removeBySlugLocal(peerId: rawActorId, slug: firstSlug) {
-                FullGramGrantedNFTStore.shared.onServerNFTAction?(rawActorId, rawActorId, nil, removed.id, firstSlug, "delete", nil, nil, nil, nil, nil)
-            }
-            return .fail(.craftFailed)
-        }
         return _internal_getStarGiftUpgradeAttributes(account: account, giftId: gid)
         |> take(1)
         |> castError(CraftStarGiftError.self)
         |> mapToSignal { attrs -> Signal<ProfileGiftsContext.State.StarGift, CraftStarGiftError> in
             guard let attrs, !attrs.isEmpty else {
-                return .fail(.craftFailed)
+                return .fail(.unavailable)
             }
             let models = attrs.filter { if case .model = $0 { return true } else { return false } }
             let craftedModels = models.filter {
@@ -3887,6 +3879,14 @@ func _internal_craftStarGift(account: Account, references: [StarGiftReference]) 
             guard let pickedModel = modelPool.randomElement(),
                   let pickedBackdrop = backdrops.randomElement(),
                   let pickedPattern = patterns.randomElement() else {
+                return .fail(.unavailable)
+            }
+
+            let chancePermille = fgSlugs.count * 250
+            if Int.random(in: 1 ... 1000) > chancePermille {
+                for slug in fgSlugs {
+                    let _ = _internal_deleteStarGift(account: account, reference: .slug(slug: slug)).startStrict()
+                }
                 return .fail(.craftFailed)
             }
 
@@ -3915,6 +3915,10 @@ func _internal_craftStarGift(account: Account, references: [StarGiftReference]) 
                 number: newNumber
             ), let unique = fullGramBuildUniqueGift(item: updated, ownerPeerId: account.peerId, attributes: attrs) else {
                 return .fail(.craftFailed)
+            }
+
+            for slug in fgSlugs.dropFirst() {
+                let _ = _internal_deleteStarGift(account: account, reference: .slug(slug: slug)).startStrict()
             }
 
             FullGramGrantedNFTStore.shared.onServerNFTAction?(
