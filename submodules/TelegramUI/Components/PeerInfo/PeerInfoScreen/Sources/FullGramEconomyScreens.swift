@@ -406,7 +406,7 @@ public func fullGramEconomyHubController(context: AccountContext) -> ViewControl
                 alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
                 alert.addAction(UIAlertAction(title: "Перевести", style: .default) { [weak alert] _ in
                     let rawAmt = (alert?.textFields?.first?.text ?? "").replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespacesAndNewlines)
-                    let amt = Double(rawAmt) ?? 0.0
+                    let amt = ((Double(rawAmt) ?? 0.0) * 100).rounded() / 100
                     let comment = (alert?.textFields?.dropFirst().first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                     guard amt.isFinite, amt > 0, amt <= 1_000_000_000 else { return }
                     if FullGramEconomy.shared.debitDemoWallet(accountId: walletAccountId, gram: amt) {

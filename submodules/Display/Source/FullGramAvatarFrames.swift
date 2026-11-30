@@ -13,6 +13,7 @@ public struct FullGramAvatarFramePreset: Equatable, Sendable {
     public let isBundled: Bool
     public let remoteURLs: [String]
     public let localCustomPath: String?
+    fileprivate let cacheKey: String
 
     public init(
         id: String,
@@ -32,6 +33,13 @@ public struct FullGramAvatarFramePreset: Equatable, Sendable {
         self.isBundled = isBundled
         self.remoteURLs = remoteURLs
         self.localCustomPath = localCustomPath
+        if let localCustomPath {
+            let url = URL(fileURLWithPath: localCustomPath)
+            let modifiedAt = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            self.cacheKey = "local-frame:\(localCustomPath):\(modifiedAt?.timeIntervalSinceReferenceDate ?? 0)"
+        } else {
+            self.cacheKey = id == "custom_url" ? fileName : id
+        }
     }
 }
 
@@ -356,7 +364,6 @@ public enum FullGramAvatarFrames {
         let dst = self.customLocalFrameURL(forPeerId: peerId)
         do {
             try data.write(to: dst, options: .atomic)
-            FullGramAnimatedImageDecoder.invalidate(cacheKey: "custom_local_\(FullGramCloudCosmetics.normalizedPeerId(peerId))")
             FullGramCloudCosmetics.shared.setFrame(forPeerId: peerId, frameId: "custom_local", customFrameUrl: nil)
             return true
         } catch {
@@ -679,8 +686,8 @@ public enum FullGramAvatarFrames {
     }
 
     public static func frameURL(for preset: FullGramAvatarFramePreset) -> URL? {
-        if let customPath = preset.localCustomPath, FileManager.default.fileExists(atPath: customPath) {
-            return URL(fileURLWithPath: customPath)
+        if let customPath = preset.localCustomPath {
+            return FileManager.default.fileExists(atPath: customPath) ? URL(fileURLWithPath: customPath) : nil
         }
         if let url = Bundle.main.url(forResource: preset.fileName, withExtension: "png", subdirectory: "FullGramFrames") {
             return url
@@ -1116,25 +1123,18 @@ public final class FullGramAnimatedImageDecoder {
     }
 
     private static func writeThumbnailPNG(_ image: CGImage, to url: URL) {
-        let tmpURL = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).tmp.png")
-        guard let dest = CGImageDestinationCreateWithURL(tmpURL as CFURL, "public.png" as CFString, 1, nil) else {
+        let data = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(data as CFMutableData, "public.png" as CFString, 1, nil) else {
             return
         }
         CGImageDestinationAddImage(dest, image, nil)
         if CGImageDestinationFinalize(dest) {
-            let _ = try? FileManager.default.replaceItemAt(url, withItemAt: tmpURL)
-        } else {
-            try? FileManager.default.removeItem(at: tmpURL)
+            try? (data as Data).write(to: url, options: .atomic)
         }
     }
 
-    public static func invalidate(cacheKey: String) {
-        self.sequenceCache.removeObject(forKey: cacheKey as NSString)
-        self.thumbnailCache.removeObject(forKey: ("thumb_" + cacheKey) as NSString)
-    }
-
     public static func cachedSequence(for preset: FullGramAvatarFramePreset) -> FullGramAnimatedFrameSequence? {
-        return self.sequenceCache.object(forKey: preset.id as NSString)
+        return self.sequenceCache.object(forKey: preset.cacheKey as NSString)
     }
 
     public static func cachedThumbnail(cacheKey: String) -> CGImage? {
@@ -1160,32 +1160,32 @@ public final class FullGramAnimatedImageDecoder {
 
     public static func prefetchThumbnail(for preset: FullGramAvatarFramePreset, maxPixelSize: Int = 180) {
         let _ = Self.cachePruneOnce
-        if self.cachedThumbnail(cacheKey: preset.id) != nil || self.cachedSequence(for: preset) != nil {
+        if self.cachedThumbnail(cacheKey: preset.cacheKey) != nil || self.cachedSequence(for: preset) != nil {
             return
         }
         self.ioQueue.async {
             if let localURL = FullGramAvatarFrames.frameURL(for: preset) {
                 let thumbDst = (!preset.isBundled && preset.localCustomPath == nil) ? FullGramAvatarFrames.cachedThumbnailDiskURL(for: preset) : nil
                 self.decodeOpQueue.addOperation {
-                    _ = self.decodeStaticThumbnail(url: localURL, cacheKey: preset.id, maxPixelSize: maxPixelSize, diskCacheURL: thumbDst)
-                }
-                return
-            }
-            let thumbDst = FullGramAvatarFrames.cachedThumbnailDiskURL(for: preset)
-            if FileManager.default.fileExists(atPath: thumbDst.path) {
-                self.decodeOpQueue.addOperation {
-                    _ = self.decodeStaticThumbnail(url: thumbDst, cacheKey: preset.id, maxPixelSize: maxPixelSize)
+                    _ = self.decodeStaticThumbnail(url: localURL, cacheKey: preset.cacheKey, maxPixelSize: maxPixelSize, diskCacheURL: thumbDst)
                 }
                 return
             }
             guard preset.localCustomPath == nil else { return }
+            let thumbDst = FullGramAvatarFrames.cachedThumbnailDiskURL(for: preset)
+            if FileManager.default.fileExists(atPath: thumbDst.path) {
+                self.decodeOpQueue.addOperation {
+                    _ = self.decodeStaticThumbnail(url: thumbDst, cacheKey: preset.cacheKey, maxPixelSize: maxPixelSize)
+                }
+                return
+            }
             let thumbURLs = FullGramAvatarFrames.thumbnailRemoteURLs(for: preset)
             let fullURLs = FullGramAvatarFrames.remoteURLs(for: preset)
             let downloadDst = (thumbURLs == fullURLs) ? FullGramAvatarFrames.cachedDiskURL(for: preset) : thumbDst
             self.downloadRemoteImage(urls: thumbURLs, dst: downloadDst) { ok in
                 guard ok else { return }
                 self.decodeOpQueue.addOperation {
-                    _ = self.decodeStaticThumbnail(url: downloadDst, cacheKey: preset.id, maxPixelSize: maxPixelSize, diskCacheURL: thumbDst)
+                    _ = self.decodeStaticThumbnail(url: downloadDst, cacheKey: preset.cacheKey, maxPixelSize: maxPixelSize, diskCacheURL: thumbDst)
                 }
             }
         }
@@ -1236,12 +1236,12 @@ public final class FullGramAnimatedImageDecoder {
         completion: @escaping @Sendable (CGImage?) -> Void
     ) -> UUID? {
         let _ = Self.cachePruneOnce
-        if let cached = self.cachedThumbnail(cacheKey: preset.id) {
+        if let cached = self.cachedThumbnail(cacheKey: preset.cacheKey) {
             completion(cached)
             return nil
         }
         if let seq = self.cachedSequence(for: preset), let visible = seq.frames.first(where: { self.isImageVisiblyOpaque($0) }) ?? seq.frames.first {
-            self.thumbnailCache.setObject(visible, forKey: ("thumb_" + preset.id) as NSString, cost: max(1024, visible.bytesPerRow * visible.height))
+            self.thumbnailCache.setObject(visible, forKey: ("thumb_" + preset.cacheKey) as NSString, cost: max(1024, visible.bytesPerRow * visible.height))
             completion(visible)
             return nil
         }
@@ -1253,17 +1253,7 @@ public final class FullGramAnimatedImageDecoder {
             if let localURL = FullGramAvatarFrames.frameURL(for: preset) {
                 self.decodeOpQueue.addOperation {
                     guard !self.isCancelled(token) else { return }
-                    let img = self.decodeStaticThumbnail(url: localURL, cacheKey: preset.id, maxPixelSize: maxPixelSize, diskCacheURL: thumbDst)
-                    guard !self.isCancelled(token) else { return }
-                    DispatchQueue.main.async { completion(img) }
-                }
-                return
-            }
-            let diskThumb = FullGramAvatarFrames.cachedThumbnailDiskURL(for: preset)
-            if FileManager.default.fileExists(atPath: diskThumb.path) {
-                self.decodeOpQueue.addOperation {
-                    guard !self.isCancelled(token) else { return }
-                    let img = self.decodeStaticThumbnail(url: diskThumb, cacheKey: preset.id, maxPixelSize: maxPixelSize)
+                    let img = self.decodeStaticThumbnail(url: localURL, cacheKey: preset.cacheKey, maxPixelSize: maxPixelSize, diskCacheURL: thumbDst)
                     guard !self.isCancelled(token) else { return }
                     DispatchQueue.main.async { completion(img) }
                 }
@@ -1271,6 +1261,16 @@ public final class FullGramAnimatedImageDecoder {
             }
             guard preset.localCustomPath == nil else {
                 DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            let diskThumb = FullGramAvatarFrames.cachedThumbnailDiskURL(for: preset)
+            if FileManager.default.fileExists(atPath: diskThumb.path) {
+                self.decodeOpQueue.addOperation {
+                    guard !self.isCancelled(token) else { return }
+                    let img = self.decodeStaticThumbnail(url: diskThumb, cacheKey: preset.cacheKey, maxPixelSize: maxPixelSize)
+                    guard !self.isCancelled(token) else { return }
+                    DispatchQueue.main.async { completion(img) }
+                }
                 return
             }
             let thumbURLs = FullGramAvatarFrames.thumbnailRemoteURLs(for: preset)
@@ -1284,7 +1284,7 @@ public final class FullGramAnimatedImageDecoder {
                 }
                 self.decodeOpQueue.addOperation {
                     guard !self.isCancelled(token) else { return }
-                    let img = self.decodeStaticThumbnail(url: downloadDst, cacheKey: preset.id, maxPixelSize: maxPixelSize, diskCacheURL: diskThumb)
+                    let img = self.decodeStaticThumbnail(url: downloadDst, cacheKey: preset.cacheKey, maxPixelSize: maxPixelSize, diskCacheURL: diskThumb)
                     guard !self.isCancelled(token) else { return }
                     DispatchQueue.main.async { completion(img) }
                 }
@@ -1561,18 +1561,18 @@ public final class FullGramAnimatedImageDecoder {
         }
 
         self.inflightLock.lock()
-        if var callbacks = self.inflightCallbacks[preset.id] {
+        if var callbacks = self.inflightCallbacks[preset.cacheKey] {
             callbacks.append(completion)
-            self.inflightCallbacks[preset.id] = callbacks
+            self.inflightCallbacks[preset.cacheKey] = callbacks
             self.inflightLock.unlock()
             return
         }
-        self.inflightCallbacks[preset.id] = [completion]
+        self.inflightCallbacks[preset.cacheKey] = [completion]
         self.inflightLock.unlock()
 
         @Sendable func finish(_ seq: FullGramAnimatedFrameSequence?) {
             self.inflightLock.lock()
-            let callbacks = self.inflightCallbacks.removeValue(forKey: preset.id) ?? []
+            let callbacks = self.inflightCallbacks.removeValue(forKey: preset.cacheKey) ?? []
             self.inflightLock.unlock()
             DispatchQueue.main.async {
                 for cb in callbacks {
@@ -1584,7 +1584,7 @@ public final class FullGramAnimatedImageDecoder {
         self.ioQueue.async {
             if let localURL = FullGramAvatarFrames.frameURL(for: preset) {
                 self.decodeOpQueue.addOperation {
-                    finish(self.decodeFile(url: localURL, cacheKey: preset.id, maxPixelSize: maxPixelSize, maxFrames: 36))
+                    finish(self.decodeFile(url: localURL, cacheKey: preset.cacheKey, maxPixelSize: maxPixelSize, maxFrames: 36))
                 }
                 return
             }
@@ -1732,13 +1732,13 @@ public final class FullGramAnimatedImageDecoder {
     }
 
     public static func sequence(for preset: FullGramAvatarFramePreset, maxPixelSize: Int = 288) -> FullGramAnimatedFrameSequence? {
-        if let cached = self.sequenceCache.object(forKey: preset.id as NSString) {
+        if let cached = self.sequenceCache.object(forKey: preset.cacheKey as NSString) {
             return cached
         }
         guard let url = FullGramAvatarFrames.frameURL(for: preset) else {
             return nil
         }
-        return self.decodeFile(url: url, cacheKey: preset.id, maxPixelSize: maxPixelSize, maxFrames: 36)
+        return self.decodeFile(url: url, cacheKey: preset.cacheKey, maxPixelSize: maxPixelSize, maxFrames: 36)
     }
 
     private struct APNGFrameMeta {
@@ -2089,23 +2089,23 @@ public final class FullGramAvatarFrameView: UIView {
             return
         }
         self.isHidden = false
-        if self.currentFrameId == preset.id && self.frameLayer.contents != nil {
+        if self.currentFrameId == preset.cacheKey && self.frameLayer.contents != nil {
             self.onLoadingStateChanged?(false)
             return
         }
         self.currentFrameId = nil
-        self.pendingFrameId = preset.id
+        self.pendingFrameId = preset.cacheKey
         self.frameLayer.removeAllAnimations()
         self.frameLayer.contents = nil
 
-        if let cached = FullGramAnimatedImageDecoder.cachedThumbnail(cacheKey: preset.id) {
-            self.currentFrameId = preset.id
+        if let cached = FullGramAnimatedImageDecoder.cachedThumbnail(cacheKey: preset.cacheKey) {
+            self.currentFrameId = preset.cacheKey
             self.frameLayer.contents = cached
             self.onLoadingStateChanged?(false)
             return
         }
         self.onLoadingStateChanged?(true)
-        let targetId = preset.id
+        let targetId = preset.cacheKey
         self.activeThumbToken = FullGramAnimatedImageDecoder.thumbnailAsync(for: preset, maxPixelSize: 180) { [weak self] img in
             Task { @MainActor in
                 guard let self, self.pendingFrameId == targetId else { return }
@@ -2135,20 +2135,20 @@ public final class FullGramAvatarFrameView: UIView {
             return
         }
         self.isHidden = false
-        if self.currentFrameId == preset.id && self.frameLayer.contents != nil && self.frameLayer.animation(forKey: "fg.apng") != nil {
+        if self.currentFrameId == preset.cacheKey && self.frameLayer.contents != nil && self.frameLayer.animation(forKey: "fg.apng") != nil {
             return
         }
         self.currentFrameId = nil
-        self.pendingFrameId = preset.id
+        self.pendingFrameId = preset.cacheKey
 
         if let cached = FullGramAnimatedImageDecoder.cachedSequence(for: preset) {
-            self.apply(sequence: cached, frameId: preset.id)
+            self.apply(sequence: cached, frameId: preset.cacheKey)
             return
         }
 
         self.frameLayer.removeAllAnimations()
-        self.frameLayer.contents = FullGramAnimatedImageDecoder.cachedThumbnail(cacheKey: preset.id)
-        let targetId = preset.id
+        self.frameLayer.contents = FullGramAnimatedImageDecoder.cachedThumbnail(cacheKey: preset.cacheKey)
+        let targetId = preset.cacheKey
         FullGramAnimatedImageDecoder.sequenceAsync(for: preset) { [weak self] seq in
             Task { @MainActor in
                 guard let self, self.pendingFrameId == targetId else { return }

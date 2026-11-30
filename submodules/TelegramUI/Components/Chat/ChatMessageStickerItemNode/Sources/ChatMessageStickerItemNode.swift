@@ -1874,7 +1874,7 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
                     if let item = self.item {
                         if let currentSwipeAction = currentSwipeAction {
                             switch currentSwipeAction {
-                            case let .bookmark(save):
+                            case let .bookmark(_, save):
                                 save()
                             case .none:
                                 break

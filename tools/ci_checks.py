@@ -835,6 +835,10 @@ def check_cloudflare_worker() -> None:
         res = subprocess.run(["node", "--check", str(worker)], capture_output=True, text=True)
         if res.returncode != 0:
             raise AssertionError(f"Cloudflare worker JS syntax error:\n{res.stderr.strip()}")
+        auth_tests = worker.parent.parent / "test" / "auth.test.mjs"
+        res = subprocess.run(["node", "--test", str(auth_tests)], capture_output=True, text=True)
+        if res.returncode != 0:
+            raise AssertionError(f"Cloudflare worker auth tests failed:\n{res.stdout.strip()}\n{res.stderr.strip()}")
 
 
 def main() -> int:

@@ -4420,12 +4420,14 @@ private enum FullGramSecurityToggle: Int32 {
 private struct FullGramSecurityArguments {
     let toggle: (FullGramSecurityToggle, Bool) -> Void
     let openAntiScam: () -> Void
+    let connectCloudSync: () -> Void
 }
 
 private enum FullGramSecurityEntry: ItemListNodeEntry {
     case toggle(FullGramSecurityToggle, String, Bool)
     case info(Int32, String)
     case antiScam(String, String)
+    case cloudSync(String)
 
     var section: ItemListSectionId {
         switch self {
@@ -4433,6 +4435,7 @@ private enum FullGramSecurityEntry: ItemListNodeEntry {
         case .toggle(.hidePhone, _, _), .info(20, _): return 1
         case .toggle(.blurInTray, _, _), .info(30, _): return 2
         case .antiScam, .info(40, _): return 3
+        case .cloudSync: return 4
         default: return 0
         }
     }
@@ -4447,6 +4450,7 @@ private enum FullGramSecurityEntry: ItemListNodeEntry {
         case .info(30, _): return 30
         case .antiScam: return 31
         case .info(40, _): return 40
+        case .cloudSync: return 41
         case let .info(id, _): return id
         }
     }
@@ -4464,6 +4468,73 @@ private enum FullGramSecurityEntry: ItemListNodeEntry {
             return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
         case let .antiScam(title, value):
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.security, title: title, label: value, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: args.openAntiScam)
+        case let .cloudSync(title):
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: "", sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: args.connectCloudSync)
+        }
+    }
+}
+
+private func connectFullGramCloudSync(context: AccountContext) {
+    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+    let ru = presentationData.strings.baseLanguageCode.hasPrefix("ru")
+    let title = ru ? "Облачная синхронизация FullGram" : "FullGram Cloud Sync"
+    let peerId = context.account.peerId.id._internalGetInt64Value()
+    let mainContext = FullGramUncheckedSendable(value: context)
+    let showResult: @Sendable (Result<String, Error>) -> Void = { result in
+        DispatchQueue.main.async {
+            let message: String
+            switch result {
+            case .success:
+                message = ru ? "Аккаунт подтверждён. Облачная синхронизация подключена." : "Account verified. Cloud sync is connected."
+            case let .failure(error):
+                if (error as NSError).code == 403 {
+                    message = ru ? "Получите новый код командой /device в боте и повторите попытку с тем же аккаунтом Telegram." : "Request a new code with /device in the bot and try again with the same Telegram account."
+                } else {
+                    message = error.localizedDescription
+                }
+            }
+            let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "OK", style: .default))
+            mainContext.value.sharedContext.applicationBindings.presentNativeController(alert)
+        }
+    }
+    FullGramAdmin.shared.ensureClientSession(peerId: peerId, forceRefresh: true) { result in
+        DispatchQueue.main.async {
+            guard case let .failure(error) = result, (error as NSError).code == 403 else {
+                showResult(result)
+                return
+            }
+            let alert = UIAlertController(
+                title: title,
+                message: ru ? "Отправьте /device боту FullGram в личном чате и вставьте полученный код." : "Send /device to the FullGram bot in a private chat and paste the code here.",
+                preferredStyle: .alert
+            )
+            alert.addTextField { field in
+                field.placeholder = ru ? "Код из бота" : "Code from the bot"
+                field.isSecureTextEntry = true
+                field.autocorrectionType = .no
+                field.autocapitalizationType = .none
+            }
+            alert.addAction(UIAlertAction(title: ru ? "Подключить" : "Connect", style: .default, handler: { [weak alert] _ in
+                guard let proof = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !proof.isEmpty else { return }
+                FullGramAdmin.shared.ensureClientSession(peerId: peerId, enrollmentProof: proof, completion: showResult)
+            }))
+            if let username = (error as NSError).userInfo["FullGramBotUsername"] as? String {
+                alert.addAction(UIAlertAction(title: ru ? "Открыть бота" : "Open Bot", style: .default, handler: { _ in
+                    let context = mainContext.value
+                    context.sharedContext.openExternalUrl(
+                        context: context,
+                        urlContext: .generic,
+                        url: "https://t.me/\(username)",
+                        forceExternal: false,
+                        presentationData: context.sharedContext.currentPresentationData.with { $0 },
+                        navigationController: context.sharedContext.mainWindow?.viewController as? NavigationController,
+                        dismissInput: {}
+                    )
+                }))
+            }
+            alert.addAction(UIAlertAction(title: ru ? "Отмена" : "Cancel", style: .cancel))
+            mainContext.value.sharedContext.applicationBindings.presentNativeController(alert)
         }
     }
 }
@@ -4508,10 +4579,13 @@ func fullGramSecurityCategoryController(context: AccountContext) -> ViewControll
         }
     }, openAntiScam: {
         pushImpl?(fullGramAntiScamController(context: context))
+    }, connectCloudSync: {
+        connectFullGramCloudSync(context: context)
     })
     let signal = combineLatest(context.sharedContext.presentationData, changed.get())
     |> deliverOnMainQueue
     |> map { presentationData, _ -> (ItemListControllerState, (ItemListNodeState, Any)) in
+        let ru = presentationData.strings.baseLanguageCode.hasPrefix("ru")
         let antiScamStatus = FullGramAntiScam.shared.isEnabled ? "Вкл" : "Выкл"
         let entries: [FullGramSecurityEntry] = [
             .toggle(.faceIdChats, "Защита чатов по Face ID", FullGramChatPrivacy.isEnabled),
@@ -4521,7 +4595,8 @@ func fullGramSecurityCategoryController(context: AccountContext) -> ViewControll
             .toggle(.blurInTray, "Размытие в трее", FullGramExtras.shared.blurInAppSwitcher),
             .info(30, "Приложение не видно в списке открытых"),
             .antiScam("Анти-скам", antiScamStatus),
-            .info(40, "Проверка фишинговых ссылок, скам-сообщений и опасных файлов")
+            .info(40, "Проверка фишинговых ссылок, скам-сообщений и опасных файлов"),
+            .cloudSync(ru ? "Подключить облачную синхронизацию" : "Connect Cloud Sync")
         ]
         let data = ItemListPresentationData(presentationData)
         let state = ItemListControllerState(presentationData: data, title: .text("Безопасность"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))

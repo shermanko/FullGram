@@ -2,7 +2,7 @@
 test_suite(
     name = "AllTests",
     tests = [
-        "//submodules/TgVoipWebrtc:TgCallsTests",
+        "//submodules/TelegramCallsUI:TelegramCallsUITests",
     ],
     visibility = [
         "//visibility:public",

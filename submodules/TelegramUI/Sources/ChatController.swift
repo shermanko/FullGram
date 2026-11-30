@@ -3935,6 +3935,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     return .none
                 }
                 
+                let canReply = canReplyInChat(strongSelf.presentationInterfaceState, accountPeerId: strongSelf.context.account.peerId)
                 let bookmarks = FullGramExtras.shared
                 if bookmarks.quickBookmarksEnabled, bookmarks.swipeToBookmarkEnabled,
                    message.id.namespace == Namespaces.Message.Cloud,
@@ -3945,16 +3946,15 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
                     let bookmarkText = text.isEmpty ? (isRussian ? "Медиасообщение" : "Media message") : text
                     let messageId = message.id
-                    return .bookmark { [weak self] in
+                    return .bookmark(canReply: canReply, save: { [weak self] in
                         guard let self else { return }
                         bookmarks.addBookmark(peerId: messageId.peerId.toInt64(), peerTitle: chatName, text: bookmarkText, accountId: self.context.account.peerId.toInt64(), messageId: messageId.id)
                         self.present(UndoOverlayController(presentationData: self.presentationData, content: .succeed(text: isRussian ? "Сохранено в закладки" : "Saved to bookmarks", timeout: 2.0, customUndoText: nil), elevatedLayout: false, action: { _ in false }), in: .current)
-                    }
+                    })
                 }
 
-                if canReplyInChat(strongSelf.presentationInterfaceState, accountPeerId: strongSelf.context.account.peerId) {
+                if canReply {
                     return .reply
-                } else if let channel = message.peers[message.id.peerId] as? TelegramChannel, case .broadcast = channel.info {
                 }
             }
             return .none

@@ -143,24 +143,30 @@ async function timingSafeEqual(a, b) {
   return diff === 0;
 }
 
-async function hasHashMatch(hashes, targetHash) {
-  let matched = false;
-  for (const candidate of hashes || []) {
-    if (await timingSafeEqual(String(candidate || ""), targetHash)) {
-      matched = true;
-    }
-  }
-  return matched;
-}
-
 async function readJsonObject(request, maxBytes = 256 * 1024) {
   const contentLength = Number(request.headers.get("Content-Length") || 0);
   if (Number.isFinite(contentLength) && contentLength > maxBytes) {
     throw new Error("Request body too large");
   }
-  const raw = await request.text();
-  if (new TextEncoder().encode(raw).length > maxBytes) {
-    throw new Error("Request body too large");
+  if (!request.body) return null;
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let bytesRead = 0;
+  let raw = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytesRead += value.byteLength;
+      if (bytesRead > maxBytes) {
+        await reader.cancel();
+        throw new Error("Request body too large");
+      }
+      raw += decoder.decode(value, { stream: true });
+    }
+    raw += decoder.decode();
+  } finally {
+    reader.releaseLock();
   }
   if (!raw.trim()) return null;
   let parsed;
@@ -246,17 +252,16 @@ function getSessionSecret(env) {
   return (env.SESSION_SECRET || env.ADMIN_TOKEN || env.TG_BOT_TOKEN || "").trim();
 }
 
-async function issueSessionToken(userId, role, env, ttlSeconds = SESSION_TTL_SECONDS, opts = {}) {
+async function issueSessionToken(userId, role, env, ttlSeconds = SESSION_TTL_SECONDS, purpose = "session") {
   const secret = getSessionSecret(env);
   if (!secret) {
     throw new Error("Server signing secret is not configured");
   }
   const now = Math.floor(Date.now() / 1000);
-  const isPrivileged = Boolean(opts.priv || role === "admin");
   const payload = {
     uid: String(userId),
     role: role === "admin" ? "admin" : "user",
-    priv: isPrivileged,
+    purpose,
     iat: now,
     exp: now + ttlSeconds
   };
@@ -269,7 +274,7 @@ async function issueSessionToken(userId, role, env, ttlSeconds = SESSION_TTL_SEC
   };
 }
 
-async function verifySessionToken(token, env) {
+async function verifySessionToken(token, env, purpose = "session") {
   if (typeof token !== "string" || !token.startsWith("fg1.")) return null;
   const secret = getSessionSecret(env);
   if (!secret) return null;
@@ -288,8 +293,10 @@ async function verifySessionToken(token, env) {
       return null;
     }
     const isAdmin = payload.role === "admin" && isAdminUserId(uid, env);
-    const priv = Boolean(isAdmin || payload.priv === true);
-    return { uid, isAdmin, priv, method: "session_token", exp };
+    // Old user tokens were issued without Telegram identity verification.
+    const isLegacyAdmin = purpose === "session" && payload.purpose === undefined && isAdmin;
+    if (payload.purpose !== purpose && !isLegacyAdmin) return null;
+    return { uid, isAdmin, method: "session_token", exp };
   } catch {
     return null;
   }
@@ -2215,6 +2222,14 @@ async function handleTelegramWebhook(request, env, origin) {
   const preMsg = update.message;
   if (preMsg?.from?.id != null && preMsg.chat?.type === "private" && typeof preMsg.text === "string") {
     const preText = preMsg.text.trim();
+    if (/^\/device(?:@[a-z0-9_]+)?$/i.test(preText) && preMsg.chat.id === preMsg.from.id && !preMsg.from.is_bot) {
+      const proof = await issueSessionToken(String(preMsg.from.id), "user", env, 300, "device_enrollment");
+      await sendTelegramMessage(env, preMsg.chat.id,
+        `Код действует 5 минут. Вставьте его в FullGram → Безопасность → Подключить облачную синхронизацию. Никому не передавайте код.\n\n` +
+        `This code expires in 5 minutes. Paste it in FullGram → Security → Connect Cloud Sync. Keep it private.\n\n<code>${proof.token}</code>`,
+        { parse_mode: "HTML" });
+      return jsonResponse({ ok: true });
+    }
     const preSenderId = normalizePeerId(String(preMsg.from.id).trim());
     const extractedBetaCode = extractBetaInviteCodeFromText(preText);
     const isExplicitBetaRedeem = Boolean(
@@ -2814,47 +2829,27 @@ export default {
         if (!env.FULLGRAM_KV) {
           return jsonResponse({ ok: false, error: "Session storage unavailable" }, 503);
         }
-        const body = await request.json();
-        const peerId = normalizePeerId(body.peerId ?? body.userId ?? "");
-        const deviceSecret = String(body.deviceSecret || "").trim();
-        if (!peerId || !/^-?\d{1,20}$/.test(peerId) || deviceSecret.length < 16) {
-          return jsonResponse({ ok: false, error: "Valid numeric peerId and deviceSecret (min 16 chars) required" }, 400);
+        const body = await readJsonObject(request, 8192);
+        const peerId = String(body?.peerId ?? body?.userId ?? "").trim();
+        const deviceSecret = typeof body?.deviceSecret === "string" ? body.deviceSecret.trim() : "";
+        if (!/^[1-9]\d{0,19}$/.test(peerId) || deviceSecret.length < 16 || deviceSecret.length > 256) {
+          return jsonResponse({ ok: false, error: "Valid numeric peerId and deviceSecret required" }, 400);
         }
         const secretHash = await sha256Hex(deviceSecret);
-        const kvKey = `fg_device_session:${peerId}`;
-        let entry = { hashes: [], privilegedHashes: [] };
-        const raw = await env.FULLGRAM_KV.get(kvKey);
-        if (raw) {
-          try {
-            const parsed = JSON.parse(raw);
-            if (Array.isArray(parsed.hashes)) entry.hashes = parsed.hashes;
-            if (Array.isArray(parsed.privilegedHashes)) entry.privilegedHashes = parsed.privilegedHashes;
-          } catch {}
-        }
-        const privileged = isAdminUserId(peerId, env);
-        if (privileged) {
-          if (!entry.privilegedHashes.includes(secretHash)) {
-            const proof = await authenticateRequest(request, env);
-            if (!proof || normalizePeerId(String(proof.uid || "")) !== peerId) {
-              return jsonResponse({ ok: false, error: "New device for a privileged account requires /auth proof from the admin bot" }, 403);
-            }
-            if (entry.privilegedHashes.length >= 4) {
-              entry.privilegedHashes = entry.privilegedHashes.slice(-3);
-            }
-            entry.privilegedHashes.push(secretHash);
-            if (!entry.hashes.includes(secretHash)) {
-              entry.hashes.push(secretHash);
-            }
-            entry.updatedAt = new Date().toISOString();
-            await env.FULLGRAM_KV.put(kvKey, JSON.stringify(entry));
+        const kvKey = `fg_verified_device:${peerId}:${secretHash}`;
+        if ((await env.FULLGRAM_KV.get(kvKey)) !== "1") {
+          const proof = typeof body.proof === "string"
+            ? await verifySessionToken(body.proof.trim(), env, "device_enrollment")
+            : await authenticateRequest(request, env);
+          if (proof?.uid !== peerId) {
+            const botUsername = await resolveBotUsername(env);
+            return jsonResponse({
+              ok: false,
+              error: "Verify your Telegram account in FullGram → Security → Connect Cloud Sync.",
+              botUsername
+            }, 403);
           }
-        } else if (!entry.hashes.includes(secretHash)) {
-          if (entry.hashes.length >= 6) {
-            entry.hashes = entry.hashes.slice(-5);
-          }
-          entry.hashes.push(secretHash);
-          entry.updatedAt = new Date().toISOString();
-          await env.FULLGRAM_KV.put(kvKey, JSON.stringify(entry));
+          await env.FULLGRAM_KV.put(kvKey, "1", { expirationTtl: 90 * 24 * 60 * 60 });
         }
         const issued = await issueSessionToken(peerId, "user", env, 30 * 24 * 60 * 60);
         return jsonResponse({
@@ -2954,13 +2949,13 @@ export default {
     }
 
     if (request.method === "POST" && path === "/auth/telegram") {
-      let body = {};
+      let body;
       try {
-        body = await request.json();
+        body = await readJsonObject(request, 16 * 1024);
       } catch {
-        body = {};
+        return jsonResponse({ ok: false, error: "Invalid request body" }, 400);
       }
-      const initData = (typeof body.initData === "string" && body.initData.trim())
+      const initData = (typeof body?.initData === "string" && body.initData.trim())
         ? body.initData.trim()
         : (request.headers.get("X-Telegram-Init-Data") || "").trim();
       const verified = await verifyTelegramInitData(initData, env);
@@ -3246,7 +3241,10 @@ export default {
         return jsonResponse({ ok: false, error: "Storage unavailable" }, 503);
       }
       try {
-        const body = await request.json();
+        const body = await readJsonObject(request, 2300000);
+        if (!body) {
+          return jsonResponse({ ok: false, error: "Invalid request body" }, 400);
+        }
         const requestedPeerId = normalizePeerId(body.peerId != null ? String(body.peerId).trim() : String(auth.uid));
         const authPeerId = normalizePeerId(String(auth.uid || ""));
         if (!requestedPeerId || (!auth.isAdmin && requestedPeerId !== authPeerId)) {

@@ -231,6 +231,7 @@ public final class FullGramAdmin: @unchecked Sendable {
     public func ensureClientSession(
         peerId: Int64,
         forceRefresh: Bool = false,
+        enrollmentProof: String? = nil,
         completion: @escaping @Sendable (Result<String, Error>) -> Void
     ) {
         let normId = FullGramCloudCosmetics.normalizedPeerId(peerId)
@@ -240,7 +241,7 @@ public final class FullGramAdmin: @unchecked Sendable {
             }
             return
         }
-        if !forceRefresh {
+        if !forceRefresh && enrollmentProof == nil {
             self.keychainLock.lock()
             let cachedToken = self.readKeychainUnlocked(account: self.clientSessionTokenAccount)
             let cachedUid = self.readKeychainUnlocked(account: self.clientSessionUidAccount)
@@ -251,22 +252,27 @@ public final class FullGramAdmin: @unchecked Sendable {
             }
         }
 
-        self.lock.lock()
-        if var list = self.pendingSessionCompletions[normId] {
-            list.append(completion)
-            self.pendingSessionCompletions[normId] = list
-            self.lock.unlock()
-            return
-        }
-        self.pendingSessionCompletions[normId] = [completion]
-        self.lock.unlock()
-
-        let finish: @Sendable (Result<String, Error>) -> Void = { result in
+        let finish: @Sendable (Result<String, Error>) -> Void
+        if enrollmentProof != nil {
+            finish = completion
+        } else {
             self.lock.lock()
-            let callbacks = self.pendingSessionCompletions.removeValue(forKey: normId) ?? []
+            if var list = self.pendingSessionCompletions[normId] {
+                list.append(completion)
+                self.pendingSessionCompletions[normId] = list
+                self.lock.unlock()
+                return
+            }
+            self.pendingSessionCompletions[normId] = [completion]
             self.lock.unlock()
-            for cb in callbacks {
-                cb(result)
+
+            finish = { result in
+                self.lock.lock()
+                let callbacks = self.pendingSessionCompletions.removeValue(forKey: normId) ?? []
+                self.lock.unlock()
+                for cb in callbacks {
+                    cb(result)
+                }
             }
         }
 
@@ -280,10 +286,16 @@ public final class FullGramAdmin: @unchecked Sendable {
         request.timeoutInterval = 15.0
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONSerialization.data(withJSONObject: [
+        var body = [
             "peerId": String(normId),
             "deviceSecret": secret
-        ], options: [])
+        ]
+        if let enrollmentProof {
+            body["proof"] = enrollmentProof
+        } else {
+            self.applyAuthHeaders(to: &request)
+        }
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
         self.sendJSONRequest(request) { [weak self] result in
             switch result {
@@ -413,7 +425,12 @@ public final class FullGramAdmin: @unchecked Sendable {
             let parsedObj = data.flatMap { try? JSONSerialization.jsonObject(with: $0, options: []) as? [String: Any] }
             guard (200 ..< 300).contains(status), let parsed = parsedObj, (parsed["ok"] as? Bool ?? true) else {
                 let message = (parsedObj?["error"] as? String) ?? "HTTP \(status)"
-                let err = NSError(domain: "FullGramAdmin", code: status, userInfo: [NSLocalizedDescriptionKey: message])
+                var userInfo = [NSLocalizedDescriptionKey: message]
+                if request.url?.path == "/auth/session", let botUsername = parsedObj?["botUsername"] as? String,
+                   botUsername.range(of: "^[A-Za-z0-9_]{5,32}$", options: .regularExpression) != nil {
+                    userInfo["FullGramBotUsername"] = botUsername
+                }
+                let err = NSError(domain: "FullGramAdmin", code: status, userInfo: userInfo)
                 DispatchQueue.main.async { completion(.failure(err)) }
                 return
             }

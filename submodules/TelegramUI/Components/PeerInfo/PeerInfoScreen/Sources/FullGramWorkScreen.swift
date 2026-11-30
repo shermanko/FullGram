@@ -449,7 +449,7 @@ public func fullGramBookmarksController(context: AccountContext) -> ViewControll
             let alert = UIAlertController(title: t("Удалить все закладки?", "Delete all bookmarks?"), message: nil, preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: t("Отмена", "Cancel"), style: .cancel))
             alert.addAction(UIAlertAction(title: t("Удалить", "Delete"), style: .destructive) { _ in
-                extras.bookmarks = extras.bookmarks.filter { $0.accountId != nil && $0.accountId != accountId }
+                extras.bookmarks = extras.bookmarks.filter { $0.ownerAccountId != accountId }
             })
             presentNative?(alert)
         }
@@ -458,7 +458,7 @@ public func fullGramBookmarksController(context: AccountContext) -> ViewControll
     let signal = combineLatest(context.sharedContext.presentationData, changed.get(), filter.get())
     |> deliverOnMainQueue
     |> map { presentationData, _, filter -> (ItemListControllerState, (ItemListNodeState, Any)) in
-        let all = extras.bookmarks.filter { $0.accountId == nil || $0.accountId == accountId }
+        let all = extras.bookmarks.filter { $0.ownerAccountId == accountId }
         let visible = all.filter { bookmark in
             (filter.folder == nil || filter.folder == bookmark.folder)
                 && (filter.query.isEmpty || [bookmark.text, bookmark.peerTitle, bookmark.folder ?? ""].contains { $0.localizedCaseInsensitiveContains(filter.query) })

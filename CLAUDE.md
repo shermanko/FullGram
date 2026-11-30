@@ -33,7 +33,9 @@ source ~/.zshrc 2>/dev/null; python3 build-system/Make/Make.py --overrideXcodeVe
  --gitCodesigningType development --gitCodesigningUseCurrent --target //submodules/TextFormat:TextFormatTests
 ```
 
-An `ios_unit_test` here needs an `ios_test_runner` pinned to a real device/OS (e.g. `iPhone 17` / `26.5`) — the default runner picks an invalid device and the test process exits 15. **Run targets via `--target`, not the default suite:** `Tests/AllTests` references a dangling `//submodules/TgVoipWebrtc:TgCallsTests`, so the default fails to build until that suite is repaired.
+An `ios_unit_test` here needs an `ios_test_runner` pinned to a real device and OS, such as `iPhone 17` / `26.5`.
+The default runner picks an invalid device and the test process exits 15. `Tests/AllTests` runs
+`//submodules/TelegramCallsUI:TelegramCallsUITests`. Use `--target` to run a different suite.
 
 **A failing iOS test run must not sit in `simctl diagnose`** for up to 10 minutes after its last test:
 `MODULE.bazel` patches xctestrunner so that it does not (why, and what the patch changes:

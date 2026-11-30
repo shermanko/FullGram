@@ -585,7 +585,7 @@ public final class ChatMessageAccessibilityData {
         }
         
         if isSelected == nil {
-            var canReply = item.controllerInteraction.canSetupReply(item.message) == .reply
+            var canReply = item.controllerInteraction.canSetupReply(item.message).allowsReply
             for media in item.content.firstMessage.media {
                 if let _ = media as? TelegramMediaExpiredContent {
                     canReply = false

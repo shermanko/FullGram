@@ -1775,6 +1775,11 @@ public final class FullGramExtras: @unchecked Sendable {
         public let accountId: Int64?
         public let messageId: Int32?
 
+        public var ownerAccountId: Int64? {
+            // The old notes screen stored the author's account ID in peerId.
+            return self.accountId ?? (self.messageId == nil && self.peerTitle == "Заметка" ? self.peerId : nil)
+        }
+
         public init(id: String = UUID().uuidString, peerId: Int64, peerTitle: String, text: String, folder: String? = nil, accountId: Int64? = nil, messageId: Int32? = nil, timestamp: Int32 = Int32(Date().timeIntervalSince1970)) {
             self.id = id
             self.peerId = peerId
@@ -1796,7 +1801,14 @@ public final class FullGramExtras: @unchecked Sendable {
             return decoded
         }
         set {
-            if let encoded = try? JSONEncoder().encode(Array(newValue.prefix(200))) {
+            var counts: [Int64?: Int] = [:]
+            let retained = newValue.filter { bookmark in
+                let owner = bookmark.ownerAccountId
+                guard counts[owner, default: 0] < 200 else { return false }
+                counts[owner, default: 0] += 1
+                return true
+            }
+            if let encoded = try? JSONEncoder().encode(retained) {
                 defaults.set(encoded, forKey: prefix + "bookmarks")
                 NotificationCenter.default.post(name: Self.didChangeNotification, object: "bookmarks")
             }
@@ -1808,7 +1820,7 @@ public final class FullGramExtras: @unchecked Sendable {
         guard !trimmed.isEmpty else { return }
         var list = self.bookmarks
         if list.contains(where: {
-            $0.accountId == accountId && $0.peerId == peerId && $0.messageId == messageId && (messageId != nil || $0.text == trimmed)
+            $0.ownerAccountId == accountId && $0.peerId == peerId && $0.messageId == messageId && (messageId != nil || $0.text == trimmed)
         }) {
             return
         }

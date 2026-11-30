@@ -421,13 +421,22 @@ public final class FullGramEconomy: @unchecked Sendable {
         public fileprivate(set) var stars: Int64 = 0
     }
 
+    private static let maxDemoGramCents: Int64 = 100_000_000_000
+
+    private static func demoGramCents(_ value: Double) -> Int64? {
+        guard value.isFinite, (0 ... 1_000_000_000).contains(value) else { return nil }
+        return Int64((value * 100).rounded())
+    }
+
     private func demoWalletKey(accountId: Int64) -> String {
         "fullgram.demoWallet.v1.\(accountId)"
     }
 
     private func demoWalletLocked(accountId: Int64) -> DemoWallet? {
-        guard let data = self.defaults.data(forKey: self.demoWalletKey(accountId: accountId)) else { return nil }
-        return try? JSONDecoder().decode(DemoWallet.self, from: data)
+        guard let data = self.defaults.data(forKey: self.demoWalletKey(accountId: accountId)),
+              var wallet = try? JSONDecoder().decode(DemoWallet.self, from: data) else { return nil }
+        wallet.gram = Double(Self.demoGramCents(wallet.gram) ?? 0) / 100
+        return wallet
     }
 
     public func demoWallet(accountId: Int64) -> DemoWallet? {
@@ -463,7 +472,7 @@ public final class FullGramEconomy: @unchecked Sendable {
     public func setDemoBalance(accountId: Int64, gram: Double? = nil, stars: Int64? = nil) {
         self.updateDemoWallet(accountId: accountId) { wallet in
             guard var current = wallet else { return false }
-            if let gram, gram.isFinite, (0 ... 1_000_000_000).contains(gram) { current.gram = gram }
+            if let gram, let cents = Self.demoGramCents(gram) { current.gram = Double(cents) / 100 }
             if let stars, stars >= 0 { current.stars = stars }
             wallet = current
             return true
@@ -471,10 +480,10 @@ public final class FullGramEconomy: @unchecked Sendable {
     }
 
     public func debitDemoWallet(accountId: Int64, gram: Double = 0, stars: Int64 = 0) -> Bool {
-        guard gram.isFinite, gram >= 0, stars >= 0, gram > 0 || stars > 0 else { return false }
+        guard let cents = Self.demoGramCents(gram), stars >= 0, cents > 0 || stars > 0 else { return false }
         return self.updateDemoWallet(accountId: accountId) { wallet in
-            guard var current = wallet, current.gram >= gram, current.stars >= stars else { return false }
-            current.gram -= gram
+            guard var current = wallet, let balanceCents = Self.demoGramCents(current.gram), balanceCents >= cents, current.stars >= stars else { return false }
+            current.gram = Double(balanceCents - cents) / 100
             current.stars -= stars
             wallet = current
             return true
@@ -482,10 +491,10 @@ public final class FullGramEconomy: @unchecked Sendable {
     }
 
     public func refundDemoWalletDebit(accountId: Int64, gram: Double = 0, stars: Int64 = 0) {
-        guard gram.isFinite, gram >= 0, stars >= 0 else { return }
+        guard let cents = Self.demoGramCents(gram), stars >= 0 else { return }
         self.updateDemoWallet(accountId: accountId) { wallet in
-            guard var current = wallet else { return false }
-            current.gram = min(1_000_000_000, current.gram + gram)
+            guard var current = wallet, let balanceCents = Self.demoGramCents(current.gram) else { return false }
+            current.gram = Double(min(Self.maxDemoGramCents, balanceCents + cents)) / 100
             current.stars += min(Int64.max - current.stars, stars)
             wallet = current
             return true

@@ -4341,7 +4341,9 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             if snapshots.isEmpty {
                 hostView.removeFromSuperview()
             } else {
-                FullGramPaperTrashAnimator.animateDelete(snapshots: snapshots, in: hostView, styleRaw: deleteStyle.rawValue, speed: effectSettings.deleteAnimationSpeed, strength: effectSettings.deleteAnimationStrength)
+                MainActor.assumeIsolated {
+                    FullGramPaperTrashAnimator.animateDelete(snapshots: snapshots, in: hostView, styleRaw: deleteStyle.rawValue, speed: effectSettings.deleteAnimationSpeed, strength: effectSettings.deleteAnimationStrength)
+                }
                 Queue.mainQueue().after(1.6) { [weak hostView] in
                     hostView?.removeFromSuperview()
                 }

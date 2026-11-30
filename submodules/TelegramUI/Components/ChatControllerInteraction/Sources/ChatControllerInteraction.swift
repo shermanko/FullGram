@@ -50,7 +50,18 @@ public struct ChatInterfacePollActionState: Equatable {
 public enum ChatControllerInteractionSwipeAction {
     case none
     case reply
-    case bookmark(() -> Void)
+    case bookmark(canReply: Bool, save: () -> Void)
+
+    public var allowsReply: Bool {
+        switch self {
+        case .none:
+            return false
+        case .reply:
+            return true
+        case let .bookmark(canReply, _):
+            return canReply
+        }
+    }
 }
 
 public enum ChatControllerInteractionReaction {
