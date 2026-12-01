@@ -4239,15 +4239,16 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                     break
                 }
             }
-            let currentTimestamp = Int32(CFAbsoluteTimeGetCurrent())
+            // Message countdowns are stored as Unix timestamps.
+            let currentTimestamp = Int64(Date().timeIntervalSince1970)
             var maybeRemovedInteractivelyMessageIds: [(UInt32, EngineMessage.Id)] = []
             for entry in previousHistoryView.filteredEntries {
                 switch entry {
                 case let .MessageEntry(message, _, _, _, _, _):
                     if !existingStableIds.contains(message.stableId) {
                         if let autoremoveAttribute = message.autoremoveAttribute, let countdownBeginTime = autoremoveAttribute.countdownBeginTime {
-                            let exipiresAt = autoremoveExpiryTimestamp(countdownBeginTime: countdownBeginTime, timeout: autoremoveAttribute.timeout)
-                            if exipiresAt >= currentTimestamp - 1 {
+                            let expiresAt = autoremoveExpiryTimestamp(countdownBeginTime: countdownBeginTime, timeout: autoremoveAttribute.timeout)
+                            if Int64(expiresAt) >= currentTimestamp - 1 {
                                 expiredMessageStableIds.insert(message.stableId)
                             }
                         } else {
@@ -4264,8 +4265,8 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                     }
                     if isRemoved, let message = messages.first?.0 {
                         if let autoremoveAttribute = message.autoremoveAttribute, let countdownBeginTime = autoremoveAttribute.countdownBeginTime {
-                            let exipiresAt = autoremoveExpiryTimestamp(countdownBeginTime: countdownBeginTime, timeout: autoremoveAttribute.timeout)
-                            if exipiresAt >= currentTimestamp - 1 {
+                            let expiresAt = autoremoveExpiryTimestamp(countdownBeginTime: countdownBeginTime, timeout: autoremoveAttribute.timeout)
+                            if Int64(expiresAt) >= currentTimestamp - 1 {
                                 expiredMessageStableIds.insert(message.stableId)
                             }
                         } else {
