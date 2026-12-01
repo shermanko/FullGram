@@ -2601,7 +2601,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             let nickObserver = NotificationCenter.default.addObserver(forName: FullGramNicknameStyle.didChangeNotification, object: nil, queue: .main) { _ in
                 bump()
             }
-            let betaObserver = NotificationCenter.default.addObserver(forName: FullGramBetaAccess.didChangeNotification, object: nil, queue: .main) { _ in
+            let economyObserver = NotificationCenter.default.addObserver(forName: FullGramEconomy.didChangeNotification, object: nil, queue: .main) { _ in
                 bump()
             }
             return ActionDisposable {
@@ -2610,7 +2610,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                 NotificationCenter.default.removeObserver(cosmeticsObserver)
                 NotificationCenter.default.removeObserver(effectsObserver)
                 NotificationCenter.default.removeObserver(nickObserver)
-                NotificationCenter.default.removeObserver(betaObserver)
+                NotificationCenter.default.removeObserver(economyObserver)
             }
         }
         self.dataDisposable = combineLatest(

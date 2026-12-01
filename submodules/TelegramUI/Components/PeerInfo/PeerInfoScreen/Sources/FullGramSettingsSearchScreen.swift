@@ -711,11 +711,6 @@ private func buildFullGramSearchCatalog() -> [FullGramSearchItem] {
 }
 
 func fullGramSettingsSearchController(context: AccountContext) -> ViewController {
-    let selfRawId = context.account.peerId.id._internalGetInt64Value()
-    guard FullGramBetaAccess.shared.isUnlocked(forPeerId: selfRawId) else {
-        return fullGramBetaActivationController(context: context)
-    }
-
     var pushImpl: ((ViewController) -> Void)?
     let canOpenAdmin = fullGramCanOpenAdmin(context: context)
     let catalog = buildFullGramSearchCatalog().filter { $0.id != 51 || canOpenAdmin }

@@ -351,6 +351,11 @@ public final class FullGramGrantedNFTStore: @unchecked Sendable {
         }
     }
 
+    public static func isFullGramSlug(_ slug: String) -> Bool {
+        let lower = slug.lowercased()
+        return lower.hasPrefix("fullgram-") || lower.hasPrefix("fullgramgift-")
+    }
+
     public func removeLocal(peerId: Int64, entryId: String) {
         self.lock.lock()
         for key in Self.candidatePeerIds(for: peerId) {
@@ -374,6 +379,9 @@ public final class FullGramGrantedNFTStore: @unchecked Sendable {
         self.saveLocalItemsLocked()
         self.rebuildCombinedLocked()
         self.lock.unlock()
+        if entryId.hasPrefix("eco_") {
+            FullGramEconomy.shared.removeOwnedGift(id: String(entryId.dropFirst(4)), removeFromGrantedStore: false)
+        }
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
         }

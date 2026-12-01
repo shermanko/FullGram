@@ -794,6 +794,10 @@ func fullGramBadgeDeskController(
             )
             alert.addAction(UIAlertAction(title: ru ? "Удалить NFT" : "Remove NFT", style: .destructive, handler: { _ in
                 let cleanId = peer.id.id._internalGetInt64Value()
+                if item.id.hasPrefix("eco_") {
+                    FullGramGrantedNFTStore.shared.removeLocal(peerId: cleanId, entryId: item.id)
+                    return
+                }
                 let finishRevoke: @Sendable (Result<Void, Error>) -> Void = { res in
                     DispatchQueue.main.async {
                         MainActor.assumeIsolated {

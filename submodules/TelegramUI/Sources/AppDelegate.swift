@@ -267,8 +267,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     private var fullGramFontRestartObserver: NSObjectProtocol?
     private var fullGramRestartOverlayView: UIView?
     private var fullGramAgreementWindow: UIWindow?
-    private var fullGramBetaObserver: NSObjectProtocol?
-    private var fullGramPendingBetaCode: String?
     
     private var authContextValue: UnauthorizedApplicationContext?
     private let authContext = Promise<UnauthorizedApplicationContext?>()
@@ -1345,12 +1343,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             }
         }
 
-        self.fullGramBetaObserver = NotificationCenter.default.addObserver(forName: FullGramBetaAccess.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.updateFullGramBetaGate()
-            }
-        }
-
         self.context.set(combineLatest(queue: .mainQueue(), self.sharedContextPromise.get(), self.fullGramRestartGeneration.get())
         |> deliverOnMainQueue
         |> mapToSignal { sharedApplicationContext, _ -> Signal<AuthorizedApplicationContext?, NoError> in
@@ -1504,14 +1496,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                             overlay.removeFromSuperview()
                         })
                     }
-                    let peerRawId = context.context.account.peerId.id._internalGetInt64Value()
-                    FullGramBetaAccess.shared.syncWithServer(peerId: peerRawId, force: false)
-                    if let pendingCode = self.fullGramPendingBetaCode ?? FullGramBetaAccess.shared.consumePendingCode() {
-                        self.fullGramPendingBetaCode = nil
-                        self.activateFullGramBeta(code: pendingCode, peerId: peerRawId)
-                    }
-                    self.updateFullGramBetaGate()
-                    
                     #if DEBUG
                     if firstTime {
                         self.runCommentsCacheResetLaunchArguments(context: context.context)
@@ -1696,9 +1680,9 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         })
         
         if let url = launchOptions?[.url] {
-            if let url = url as? URL, url.scheme == "tg" || url.scheme == "ton" || url.scheme?.lowercased() == "fullgram" || url.scheme == buildConfig.appSpecificUrlScheme || WalletContext.isTonConnectUrl(url.absoluteString) || FullGramBetaAccess.extractBetaCode(from: url) != nil {
+            if let url = url as? URL, url.scheme == "tg" || url.scheme == "ton" || url.scheme?.lowercased() == "fullgram" || url.scheme == buildConfig.appSpecificUrlScheme || WalletContext.isTonConnectUrl(url.absoluteString) {
                 self.openUrlWhenReady(url: url, external: true)
-            } else if let urlString = url as? String, let parsed = URL(string: urlString), (urlString.lowercased().hasPrefix("tg:") || urlString.lowercased().hasPrefix("ton:") || urlString.lowercased().hasPrefix("fullgram:") || urlString.lowercased().hasPrefix("\(buildConfig.appSpecificUrlScheme):") || WalletContext.isTonConnectUrl(urlString) || FullGramBetaAccess.extractBetaCode(from: parsed) != nil) {
+            } else if let urlString = url as? String, let parsed = URL(string: urlString), (urlString.lowercased().hasPrefix("tg:") || urlString.lowercased().hasPrefix("ton:") || urlString.lowercased().hasPrefix("fullgram:") || urlString.lowercased().hasPrefix("\(buildConfig.appSpecificUrlScheme):") || WalletContext.isTonConnectUrl(urlString)) {
                 self.openUrlWhenReady(url: parsed, external: true)
             }
         }
@@ -1908,7 +1892,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
 
         for context in connectionOptions.urlContexts {
             let url = context.url
-            if let buildConfig = self.buildConfig, url.scheme == "tg" || url.scheme == "ton" || url.scheme?.lowercased() == "fullgram" || url.scheme == buildConfig.appSpecificUrlScheme || WalletContext.isTonConnectUrl(url.absoluteString) || FullGramBetaAccess.extractBetaCode(from: url) != nil {
+            if let buildConfig = self.buildConfig, url.scheme == "tg" || url.scheme == "ton" || url.scheme?.lowercased() == "fullgram" || url.scheme == buildConfig.appSpecificUrlScheme || WalletContext.isTonConnectUrl(url.absoluteString) {
                 self.openUrlWhenReady(url: url, external: true)
             } else {
                 self.handleOpenURL(url)
@@ -2292,10 +2276,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         }
         
         self.runForegroundTasks()
-
-        if let peerId = self.contextValue?.context.account.peerId.id._internalGetInt64Value(), peerId != 0 {
-            FullGramBetaAccess.shared.syncWithServer(peerId: peerId, force: false)
-        }
         
         SharedDisplayLinkDriver.shared.updateForegroundState(self.isActiveValue)
     }
@@ -2846,59 +2826,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
     #endif
     
-    private func handleFullGramBetaURLIfNeeded(_ url: URL) -> Bool {
-        if let code = FullGramBetaAccess.extractBetaCode(from: url) {
-            if let peerId = self.contextValue?.context.account.peerId.id._internalGetInt64Value(), peerId != 0 {
-                self.activateFullGramBeta(code: code, peerId: peerId)
-            } else {
-                self.fullGramPendingBetaCode = code
-                FullGramBetaAccess.shared.storePendingCode(code)
-            }
-            return true
-        }
-        if FullGramBetaAccess.isBetaSyncURL(url) {
-            if let peerId = self.contextValue?.context.account.peerId.id._internalGetInt64Value(), peerId != 0 {
-                FullGramBetaAccess.shared.syncWithServer(peerId: peerId, force: true) { [weak self] active in
-                    MainActor.assumeIsolated {
-                        guard let self else { return }
-                        self.updateFullGramBetaGate()
-                        let title = active ? "Доступ активирован" : "Доступ не найден"
-                        let message = active
-                            ? "Закрытый бета-тест FullGram активен для вашего аккаунта!"
-                            : "Для этого аккаунта пока нет бета-доступа. Активируйте ссылку через бота или введите код в Настройки → FullGram."
-                        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-                        alert.addAction(UIAlertAction(title: "OK", style: .default))
-                        self.mainWindow?.presentNative(alert)
-                    }
-                }
-            }
-            return true
-        }
-        return false
-    }
-
-    private func activateFullGramBeta(code: String, peerId: Int64) {
-        FullGramBetaAccess.shared.activate(code: code, peerId: peerId) { [weak self] result in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.updateFullGramBetaGate()
-                let title: String
-                let message: String
-                switch result {
-                case .success:
-                    title = "Доступ активирован"
-                    message = "Закрытый бета-тест FullGram успешно активирован. Добро пожаловать!"
-                case let .failure(err):
-                    title = "Ошибка активации"
-                    message = err.localizedDescription
-                }
-                let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-                alert.addAction(UIAlertAction(title: "OK", style: .default))
-                self.mainWindow?.presentNative(alert)
-            }
-        }
-    }
-
     @MainActor
     private func presentFullGramAgreementIfNeeded() {
         let key = "fullgram.acceptedAgreementVersion"
@@ -2929,16 +2856,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         self.fullGramAgreementWindow = overlayWindow
     }
 
-    @MainActor
-    private func updateFullGramBetaGate() {
-        // FullGram features are gated inside FullGram settings & Economy rows;
-        // Telegram core UI stays usable so testers can tap invite links directly in chats.
-    }
-
     private func openUrl(url: URL) {
-        if self.handleFullGramBetaURLIfNeeded(url) {
-            return
-        }
         let _ = (self.sharedContextPromise.get()
         |> take(1)
         |> mapToSignal { sharedApplicationContext -> Signal<(SharedAccountContextImpl, AuthorizedApplicationContext?, UnauthorizedApplicationContext?), NoError> in
@@ -3306,9 +3224,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
 
     private var openUrlInProgress: URL?
     private func openUrlWhenReady(accountId: AccountRecordId? = nil, url: URL, external: Bool = false) {
-        if self.handleFullGramBetaURLIfNeeded(url) {
-            return
-        }
         self.openUrlInProgress = url
         
         let signal = self.sharedContextPromise.get()

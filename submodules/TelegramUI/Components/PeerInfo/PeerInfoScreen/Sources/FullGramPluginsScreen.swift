@@ -569,7 +569,21 @@ private final class FullGramPluginEditorViewController: UIViewController {
         self.onChanged()
         let alert = UIAlertController(title: "Сохранено", message: "Плагин «\(saved.name)» [\(saved.language.displayName)] обновлён.", preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default))
-        self.present(alert, animated: true)
+        self.presentSafely(alert)
+    }
+
+    private func presentSafely(_ controller: UIViewController) {
+        if let root = self.view.window?.rootViewController {
+            var presenter = root
+            while let presented = presenter.presentedViewController, !presented.isBeingDismissed {
+                presenter = presented
+            }
+            presenter.present(controller, animated: true)
+        } else if let parent = self.parent {
+            parent.present(controller, animated: true)
+        } else {
+            self.present(controller, animated: true)
+        }
     }
 
     @objc private func runTestTapped() {
@@ -615,7 +629,7 @@ private final class FullGramPluginEditorViewController: UIViewController {
             pop.sourceView = self.view
             pop.sourceRect = CGRect(x: self.view.bounds.midX, y: self.view.bounds.midY, width: 1.0, height: 1.0)
         }
-        self.present(activity, animated: true)
+        self.presentSafely(activity)
     }
 
     private func saveTappedQuietly() {

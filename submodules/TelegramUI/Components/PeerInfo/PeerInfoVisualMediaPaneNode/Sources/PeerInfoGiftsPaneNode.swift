@@ -1395,6 +1395,49 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScr
                     })
                 })))
             }
+
+            if case let .unique(uniqueGift) = gift.gift,
+               self.peerId == self.context.account.peerId,
+               FullGramGrantedNFTStore.isFullGramSlug(uniqueGift.slug),
+               let reference = gift.reference {
+                items.append(.action(ContextMenuActionItem(text: strings.Gift_View_Context_Delete, textColor: .destructive, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.contextMenu.destructiveColor) }, action: { [weak self] c, _ in
+                    c?.dismiss(completion: { [weak self] in
+                        guard let self else {
+                            return
+                        }
+                        let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+                        let alertController = textAlertController(
+                            context: self.context,
+                            title: presentationData.strings.Gift_Delete_Title,
+                            text: presentationData.strings.Gift_Delete_Text,
+                            actions: [
+                                TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
+                                TextAlertAction(type: .destructiveAction, title: presentationData.strings.Common_Delete, action: { [weak self] in
+                                    guard let self else {
+                                        return
+                                    }
+                                    profileGifts.deleteStarGift(reference: reference)
+                                    let resultController = UndoOverlayController(
+                                        presentationData: presentationData,
+                                        content: .universalImage(
+                                            image: generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: .white)!,
+                                            size: nil,
+                                            title: nil,
+                                            text: presentationData.strings.Gift_Delete_Success,
+                                            customUndoText: nil,
+                                            timeout: nil
+                                        ),
+                                        elevatedLayout: true,
+                                        action: { _ in return true }
+                                    )
+                                    self.parentController?.present(resultController, in: .window(.root))
+                                })
+                            ]
+                        )
+                        self.parentController?.present(alertController, in: .window(.root))
+                    })
+                })))
+            }
         }
         
         if canManage, case let .collection(id) = self.currentCollection {

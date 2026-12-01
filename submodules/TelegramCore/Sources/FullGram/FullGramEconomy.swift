@@ -429,11 +429,15 @@ public final class FullGramEconomy: @unchecked Sendable {
     }
 
     private func demoWalletKey(accountId: Int64) -> String {
-        "fullgram.demoWallet.v1.\(accountId)"
+        let norm = FullGramGrantedNFTStore.normalizedTelegramId(for: accountId)
+        return "fullgram.demoWallet.v1.\(norm)"
     }
 
     private func demoWalletLocked(accountId: Int64) -> DemoWallet? {
-        guard let data = self.defaults.data(forKey: self.demoWalletKey(accountId: accountId)),
+        let primaryKey = self.demoWalletKey(accountId: accountId)
+        let rawKey = "fullgram.demoWallet.v1.\(accountId)"
+        let data = self.defaults.data(forKey: primaryKey) ?? (rawKey != primaryKey ? self.defaults.data(forKey: rawKey) : nil)
+        guard let data,
               var wallet = try? JSONDecoder().decode(DemoWallet.self, from: data) else { return nil }
         wallet.gram = Double(Self.demoGramCents(wallet.gram) ?? 0) / 100
         return wallet
@@ -464,14 +468,25 @@ public final class FullGramEconomy: @unchecked Sendable {
     public func activateDemoWallet(accountId: Int64) {
         self.updateDemoWallet(accountId: accountId) { wallet in
             guard wallet == nil else { return false }
-            wallet = DemoWallet()
+            let initialGram = Double(Self.demoGramCents(self.state.gramBalance) ?? 0) / 100
+            let initialStars = max(0, self.state.starsBalance)
+            wallet = DemoWallet(gram: initialGram, stars: initialStars)
             return true
         }
     }
 
-    public func setDemoBalance(accountId: Int64, gram: Double? = nil, stars: Int64? = nil) {
+    public func setDemoBalance(accountId: Int64, gram: Double? = nil, stars: Int64? = nil, activateIfNeeded: Bool = false) {
         self.updateDemoWallet(accountId: accountId) { wallet in
-            guard var current = wallet else { return false }
+            var current: DemoWallet
+            if let existing = wallet {
+                current = existing
+            } else if activateIfNeeded {
+                let initialGram = Double(Self.demoGramCents(self.state.gramBalance) ?? 0) / 100
+                let initialStars = max(0, self.state.starsBalance)
+                current = DemoWallet(gram: initialGram, stars: initialStars)
+            } else {
+                return false
+            }
             if let gram, let cents = Self.demoGramCents(gram) { current.gram = Double(cents) / 100 }
             if let stars, stars >= 0 { current.stars = stars }
             wallet = current
@@ -1231,10 +1246,13 @@ public final class FullGramEconomy: @unchecked Sendable {
             if let effectiveSelfPeerId {
                 let norm = FullGramGrantedNFTStore.normalizedTelegramId(for: effectiveSelfPeerId)
                 if let me = mapped[norm] {
+                    var syncedGram: Double?
+                    var syncedStars: Int64?
                     if me.gramBalance >= 0,
                        self.state.lastSyncedCloudGram == nil || abs((self.state.lastSyncedCloudGram ?? 0) - me.gramBalance) > 0.001 {
                         if me.gramBalance > 0 || self.state.lastSyncedCloudGram != nil {
                             self.state.gramBalance = me.gramBalance
+                            syncedGram = me.gramBalance
                         }
                         self.state.lastSyncedCloudGram = me.gramBalance
                     }
@@ -1242,8 +1260,24 @@ public final class FullGramEconomy: @unchecked Sendable {
                        self.state.lastSyncedCloudStars == nil || self.state.lastSyncedCloudStars != me.starsBalance {
                         if me.starsBalance > 0 || self.state.lastSyncedCloudStars != nil {
                             self.state.starsBalance = me.starsBalance
+                            syncedStars = me.starsBalance
                         }
                         self.state.lastSyncedCloudStars = me.starsBalance
+                    }
+                    if syncedGram != nil || syncedStars != nil || (me.gramBalance > 0 && self.demoWalletLocked(accountId: norm) == nil) {
+                        var demo = self.demoWalletLocked(accountId: norm) ?? DemoWallet(
+                            gram: Double(Self.demoGramCents(self.state.gramBalance) ?? 0) / 100,
+                            stars: max(0, self.state.starsBalance)
+                        )
+                        if let syncedGram, let cents = Self.demoGramCents(syncedGram) {
+                            demo.gram = Double(cents) / 100
+                        }
+                        if let syncedStars, syncedStars >= 0 {
+                            demo.stars = syncedStars
+                        }
+                        if let demoData = try? JSONEncoder().encode(demo) {
+                            self.defaults.set(demoData, forKey: self.demoWalletKey(accountId: norm))
+                        }
                     }
                     let existingNames = Set(self.state.customUsernames.map { $0.username.lowercased() })
                     for u in me.usernames where !existingNames.contains(u.username.lowercased()) && !self.state.deletedCloudItemKeys.contains("uname:\(u.username.lowercased())") {

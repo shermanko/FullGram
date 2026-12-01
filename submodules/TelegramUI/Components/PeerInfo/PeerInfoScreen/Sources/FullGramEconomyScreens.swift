@@ -248,6 +248,7 @@ func fullGramPresentGrantEconomyMenu(
             sendAction("set_gram", val, nil, nil, nil, true, "Пользователю \(targetDisplayName) установлен баланс \(String(format: "%.2f", val)) TON.") {
                 if isSelfTarget {
                     FullGramEconomy.shared.setGramBalance(val)
+                    FullGramEconomy.shared.setDemoBalance(accountId: context.account.peerId.toInt64(), gram: val, activateIfNeeded: true)
                 }
                 let normTarget = FullGramGrantedNFTStore.normalizedTelegramId(for: targetPeerId)
                 let chatPeerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(normTarget))
@@ -278,6 +279,7 @@ func fullGramPresentGrantEconomyMenu(
             sendAction("set_stars", Double(val), nil, nil, nil, true, "Пользователю \(targetDisplayName) установлено \(val) ★.") {
                 if isSelfTarget {
                     FullGramEconomy.shared.setStarsBalance(val)
+                    FullGramEconomy.shared.setDemoBalance(accountId: context.account.peerId.toInt64(), stars: val, activateIfNeeded: true)
                 }
             }
         })
@@ -564,6 +566,9 @@ public func fullGramEconomyHubController(context: AccountContext) -> ViewControl
         let isPrivileged = fullGramCanOpenAdmin(context: context) || fullGramIsSelfSponsorPlus(context: context)
 
         var entries: [FullGramEconomyHubEntry] = [.walletHeader("ВИЗУАЛЬНЫЙ КОШЕЛЁК FULLGRAM")]
+        if eco.demoWallet(accountId: walletAccountId) == nil, eco.gramBalance > 0 || eco.starsBalance > 0 {
+            eco.activateDemoWallet(accountId: walletAccountId)
+        }
         if let wallet = eco.demoWallet(accountId: walletAccountId) {
             entries.append(contentsOf: [
                 .gramBalance("Визуальный Gram", String(format: "%.2f Gram", wallet.gram)),

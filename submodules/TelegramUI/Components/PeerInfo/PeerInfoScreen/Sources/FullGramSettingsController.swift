@@ -587,291 +587,6 @@ private struct FullGramUncheckedSendable<T>: @unchecked Sendable {
     let value: T
 }
 
-private final class FullGramBetaPresenterBox: @unchecked Sendable {
-    var pushController: ((ViewController) -> Void)?
-    var presentController: ((ViewController) -> Void)?
-    var replaceWithSettings: (() -> Void)?
-
-    private func onMain(_ f: @escaping @Sendable () -> Void) {
-        if Thread.isMainThread {
-            f()
-        } else {
-            DispatchQueue.main.async(execute: f)
-        }
-    }
-
-    func push(_ c: ViewController) {
-        let wrapped = FullGramUncheckedSendable(value: c)
-        self.onMain { [self] in self.pushController?(wrapped.value) }
-    }
-
-    func present(_ c: ViewController) {
-        let wrapped = FullGramUncheckedSendable(value: c)
-        self.onMain { [self] in self.presentController?(wrapped.value) }
-    }
-
-    func replace() {
-        self.onMain { [self] in self.replaceWithSettings?() }
-    }
-}
-
-public func fullGramBetaActivationController(context: AccountContext) -> ViewController {
-    let box = FullGramBetaPresenterBox()
-
-    let changed = ValuePromise<Int>(0, ignoreRepeated: false)
-    let version = Atomic<Int>(value: 0)
-    let bump: @Sendable () -> Void = {
-        changed.set(version.modify { $0 + 1 })
-    }
-    let observer = NotificationCenter.default.addObserver(forName: FullGramBetaAccess.didChangeNotification, object: nil, queue: .main) { _ in
-        bump()
-    }
-    FullGramBetaAccess.shared.syncWithServer(peerId: context.account.peerId.id._internalGetInt64Value(), force: true)
-
-    enum BetaEntry: ItemListNodeEntry {
-        case header(String)
-        case versionRow(String, String)
-        case accountIdRow(String, String)
-        case checkAccess(String)
-        case enterCode(String)
-        case openSettings(String)
-        case info(String)
-
-        var section: ItemListSectionId {
-            switch self {
-            case .header, .versionRow, .accountIdRow, .checkAccess, .enterCode, .openSettings, .info: return 0
-            }
-        }
-
-        var stableId: Int32 {
-            switch self {
-            case .header: return 0
-            case .versionRow: return 1
-            case .accountIdRow: return 2
-            case .checkAccess: return 3
-            case .enterCode: return 4
-            case .openSettings: return 5
-            case .info: return 6
-            }
-        }
-
-        static func < (lhs: BetaEntry, rhs: BetaEntry) -> Bool {
-            return lhs.stableId < rhs.stableId
-        }
-
-        func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
-            let args = arguments as! (() -> Void, () -> Void, () -> Void, () -> Void)
-            switch self {
-            case let .header(text):
-                return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
-            case let .versionRow(title, value):
-                return ItemListDisclosureItem(
-                    presentationData: presentationData,
-                    systemStyle: .glass,
-                    title: title,
-                    label: value,
-                    sectionId: self.section,
-                    style: .blocks,
-                    disclosureStyle: .none,
-                    action: {}
-                )
-            case let .accountIdRow(title, value):
-                return ItemListDisclosureItem(
-                    presentationData: presentationData,
-                    systemStyle: .glass,
-                    title: title,
-                    label: value,
-                    sectionId: self.section,
-                    style: .blocks,
-                    disclosureStyle: .none,
-                    action: args.2
-                )
-            case let .checkAccess(title):
-                return ItemListActionItem(
-                    presentationData: presentationData,
-                    systemStyle: .glass,
-                    title: title,
-                    kind: .generic,
-                    alignment: .center,
-                    sectionId: self.section,
-                    style: .blocks,
-                    action: args.3
-                )
-            case let .enterCode(title):
-                return ItemListActionItem(
-                    presentationData: presentationData,
-                    systemStyle: .glass,
-                    title: title,
-                    kind: .generic,
-                    alignment: .center,
-                    sectionId: self.section,
-                    style: .blocks,
-                    action: args.0
-                )
-            case let .openSettings(title):
-                return ItemListActionItem(
-                    presentationData: presentationData,
-                    systemStyle: .glass,
-                    title: title,
-                    kind: .generic,
-                    alignment: .center,
-                    sectionId: self.section,
-                    style: .blocks,
-                    action: args.1
-                )
-            case let .info(text):
-                return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
-            }
-        }
-    }
-
-    let promptForCode: () -> Void = {
-        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-        let ru = presentationData.strings.baseLanguageCode.hasPrefix("ru")
-        let alert = UIAlertController(
-            title: ru ? "Активация бета-теста" : "Activate Beta Test",
-            message: ru
-                ? "Вставьте любую ссылку (t.me/...?start=beta_..., https://.../beta/..., fullgram://beta?code=...) или код fgb1_..."
-                : "Paste any invite link or beta code (fgb1_...):",
-            preferredStyle: .alert
-        )
-        alert.addTextField { tf in
-            tf.placeholder = "fgb1_... или ссылка"
-            tf.autocorrectionType = .no
-            tf.autocapitalizationType = .none
-        }
-        alert.addAction(UIAlertAction(title: ru ? "Активировать" : "Activate", style: .default, handler: { [weak alert] _ in
-            let raw = (alert?.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let code = FullGramBetaAccess.extractBetaCode(fromRawInput: raw), !code.isEmpty else {
-                return
-            }
-            let peerRawId = context.account.peerId.id._internalGetInt64Value()
-            FullGramBetaAccess.shared.activate(code: code, peerId: peerRawId) { result in
-                MainActor.assumeIsolated {
-                    let currentPresentation = context.sharedContext.currentPresentationData.with { $0 }
-                    let isRu = currentPresentation.strings.baseLanguageCode.hasPrefix("ru")
-                    switch result {
-                    case .success:
-                        let okAlert = textAlertController(
-                            context: context,
-                            title: "FullGram Beta",
-                            text: isRu ? "Бета-тест активирован! Все функции FullGram открыты." : "Beta access activated! All FullGram features are unlocked.",
-                            actions: [TextAlertAction(type: .defaultAction, title: currentPresentation.strings.Common_OK, action: {
-                                box.replace()
-                            })]
-                        )
-                        box.present(okAlert)
-                    case let .failure(err):
-                        let errAlert = textAlertController(
-                            context: context,
-                            title: isRu ? "Ошибка активации" : "Activation Error",
-                            text: err.localizedDescription,
-                            actions: [TextAlertAction(type: .defaultAction, title: currentPresentation.strings.Common_OK, action: {})]
-                        )
-                        box.present(errAlert)
-                    }
-                }
-            }
-        }))
-        alert.addAction(UIAlertAction(title: presentationData.strings.Common_Cancel, style: .cancel))
-        context.sharedContext.applicationBindings.presentNativeController(alert)
-    }
-
-    let openFullGram: () -> Void = {
-        box.replace()
-    }
-
-    let copyAccountId: () -> Void = {
-        let normId = FullGramCloudCosmetics.normalizedPeerId(context.account.peerId.id._internalGetInt64Value())
-        UIPasteboard.general.string = String(normId)
-        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-        let ru = presentationData.strings.baseLanguageCode.hasPrefix("ru")
-        let alert = textAlertController(
-            context: context,
-            title: "Telegram ID",
-            text: ru ? "ID \(normId) скопирован в буфер обмена." : "ID \(normId) copied to clipboard.",
-            actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]
-        )
-        box.present(alert)
-    }
-
-    let checkAccessNow: () -> Void = {
-        let peerRawId = context.account.peerId.id._internalGetInt64Value()
-        FullGramBetaAccess.shared.syncWithServer(peerId: peerRawId, force: true) { active in
-            MainActor.assumeIsolated {
-                if active {
-                    box.replace()
-                } else {
-                    let currentPresentation = context.sharedContext.currentPresentationData.with { $0 }
-                    let isRu = currentPresentation.strings.baseLanguageCode.hasPrefix("ru")
-                    let alert = textAlertController(
-                        context: context,
-                        title: "FullGram Beta",
-                        text: isRu
-                            ? "Доступ для этого аккаунта пока не найден. Перейдите по ссылке приглашения через Telegram-бота или введите код вручную."
-                            : "Beta access not found for this account yet. Redeem your invite link via the Telegram bot or enter the code manually.",
-                        actions: [TextAlertAction(type: .defaultAction, title: currentPresentation.strings.Common_OK, action: {})]
-                    )
-                    box.present(alert)
-                }
-            }
-        }
-    }
-
-    let args = (promptForCode, openFullGram, copyAccountId, checkAccessNow)
-    let signal = combineLatest(context.sharedContext.presentationData, changed.get())
-    |> deliverOnMainQueue
-    |> map { presentationData, _ -> (ItemListControllerState, (ItemListNodeState, Any)) in
-        let ru = presentationData.strings.baseLanguageCode.hasPrefix("ru")
-        let normId = FullGramCloudCosmetics.normalizedPeerId(context.account.peerId.id._internalGetInt64Value())
-        let unlocked = FullGramBetaAccess.shared.isUnlocked(forPeerId: normId)
-        var entries: [BetaEntry] = [
-            .header(ru ? "ЗАКРЫТЫЙ БЕТА-ТЕСТ FULLGRAM" : "FULLGRAM CLOSED BETA TEST"),
-            .versionRow(ru ? "Версия" : "Version", FullGramVersion.displayString(russian: ru)),
-            .accountIdRow(ru ? "Ваш Telegram ID" : "Your Telegram ID", String(normId))
-        ]
-        if unlocked {
-            entries.append(.openSettings(ru ? "Открыть функции FullGram" : "Open FullGram Features"))
-        } else {
-            entries.append(.checkAccess(ru ? "🔄 Проверить доступ" : "🔄 Check Access"))
-            entries.append(.enterCode(ru ? "Ввести ссылку или код приглашения" : "Enter Invite Link or Code"))
-        }
-        entries.append(.info(ru
-            ? "Чтобы активировать бета-тест, просто нажмите на ссылку-приглашение в боте Telegram или вставьте код сюда. После активации в боте нажмите «Проверить доступ»."
-            : "Tap your invite link in the Telegram bot or paste the code here. If you already activated via the bot, tap Check Access."))
-
-        let data = ItemListPresentationData(presentationData)
-        let state = ItemListControllerState(
-            presentationData: data,
-            title: .text("FullGram Beta"),
-            leftNavigationButton: nil,
-            rightNavigationButton: nil,
-            backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back)
-        )
-        return (state, (ItemListNodeState(presentationData: data, entries: entries, style: .blocks), args))
-    }
-    |> afterDisposed {
-        NotificationCenter.default.removeObserver(observer)
-    }
-
-    let controller = ItemListController(context: context, state: signal)
-    box.pushController = { [weak controller] c in controller?.push(c) }
-    box.presentController = { [weak controller] c in controller?.present(c, in: .window(.root)) }
-    box.replaceWithSettings = { [weak controller, weak box] in
-        guard let controller, let nav = controller.navigationController as? NavigationController else {
-            box?.push(fullGramSettingsController(context: context))
-            return
-        }
-        var vcs = nav.viewControllers
-        if vcs.last === controller {
-            vcs.removeLast()
-        }
-        vcs.append(fullGramSettingsController(context: context))
-        nav.setViewControllers(vcs, animated: true)
-    }
-    return controller
-}
-
 public func fullGramSettingsController(context: AccountContext) -> ViewController {
     FullGramDesignWatchdog.markUIVerified()
     var pushControllerImpl: ((ViewController) -> Void)?
@@ -882,19 +597,11 @@ public func fullGramSettingsController(context: AccountContext) -> ViewControlle
     let sponsorsObserver = NotificationCenter.default.addObserver(forName: FullGramSponsors.didChangeNotification, object: nil, queue: .main) { _ in
         sponsorsTick.set(sponsorsCounter.modify { $0 + 1 })
     }
-    let betaObserver = NotificationCenter.default.addObserver(forName: FullGramBetaAccess.didChangeNotification, object: nil, queue: .main) { _ in
-        sponsorsTick.set(sponsorsCounter.modify { $0 + 1 })
-    }
     FullGramSponsors.shared.refreshIfNeeded(maxAge: 20.0)
 
     let arguments = FullGramSettingsControllerArguments(
         context: context,
         openSearch: {
-            let selfRawId = context.account.peerId.id._internalGetInt64Value()
-            guard FullGramBetaAccess.shared.isUnlocked(forPeerId: selfRawId) else {
-                pushControllerImpl?(fullGramBetaActivationController(context: context))
-                return
-            }
             pushControllerImpl?(fullGramSettingsSearchController(context: context))
         },
         openAdmin: {
@@ -914,11 +621,6 @@ public func fullGramSettingsController(context: AccountContext) -> ViewControlle
             })
         },
         openCategory: { category in
-            let selfRawId = context.account.peerId.id._internalGetInt64Value()
-            guard FullGramBetaAccess.shared.isUnlocked(forPeerId: selfRawId) else {
-                pushControllerImpl?(fullGramBetaActivationController(context: context))
-                return
-            }
             switch category {
             case .privacy:
                 pushControllerImpl?(fullGramPrivacyCategoryController(context: context))
@@ -993,7 +695,6 @@ public func fullGramSettingsController(context: AccountContext) -> ViewControlle
     }
     |> afterDisposed {
         NotificationCenter.default.removeObserver(sponsorsObserver)
-        NotificationCenter.default.removeObserver(betaObserver)
     }
 
     let controller = ItemListController(context: context, state: signal)
@@ -2472,7 +2173,21 @@ private final class FullGramDeletionEffectsViewController: UIViewController {
         let source = batch ? self.batchButton : self.singleButton
         alert.popoverPresentationController?.sourceView = source
         alert.popoverPresentationController?.sourceRect = source.bounds
-        self.present(alert, animated: true)
+        self.presentSafely(alert)
+    }
+
+    private func presentSafely(_ controller: UIViewController) {
+        if let root = self.view.window?.rootViewController {
+            var presenter = root
+            while let presented = presenter.presentedViewController, !presented.isBeingDismissed {
+                presenter = presented
+            }
+            presenter.present(controller, animated: true)
+        } else if let parent = self.parent {
+            parent.present(controller, animated: true)
+        } else {
+            self.present(controller, animated: true)
+        }
     }
 
     @objc private func updateSpeed(_ sender: UISegmentedControl) {

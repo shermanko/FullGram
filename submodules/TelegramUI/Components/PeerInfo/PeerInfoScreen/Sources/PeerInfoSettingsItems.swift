@@ -236,21 +236,14 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
         }
     }
     
-    let betaActive = FullGramBetaAccess.shared.isUnlocked(forPeerId: context.account.peerId.id._internalGetInt64Value())
-    let fgBetaRu = presentationData.strings.baseLanguageCode.hasPrefix("ru")
-    let openFullGramAction: () -> Void = {
-        if FullGramBetaAccess.shared.isUnlocked(forPeerId: context.account.peerId.id._internalGetInt64Value()) {
-            interaction.openSettings(.fullgram)
-        } else {
-            interaction.getController()?.push(fullGramBetaActivationController(context: context))
-        }
-    }
     items[.shortcuts]!.append(PeerInfoScreenDisclosureItem(
         id: 0,
-        label: .text(betaActive ? "Beta" : (fgBetaRu ? "🔒 Бета" : "🔒 Beta")),
+        label: .text(""),
         text: "FullGram",
         icon: fullGramSettingsMenuIcon(),
-        action: openFullGramAction
+        action: {
+            interaction.openSettings(.fullgram)
+        }
     ))
     items[.shortcuts]!.append(PeerInfoScreenDisclosureItem(id: 1, text: presentationData.strings.Settings_SavedMessages, icon: PresentationResourcesSettings.savedMessages, action: {
         interaction.openSettings(.savedMessages)
@@ -363,13 +356,24 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
             }))
         }
     }
-    if betaActive {
+    do {
         let fgStars = FullGramEconomy.shared.starsBalance
-        let demoWallet = FullGramEconomy.shared.demoWallet(accountId: context.account.peerId.toInt64())
+        let walletAccountId = context.account.peerId.toInt64()
+        if FullGramEconomy.shared.demoWallet(accountId: walletAccountId) == nil,
+           FullGramEconomy.shared.gramBalance > 0 {
+            FullGramEconomy.shared.activateDemoWallet(accountId: walletAccountId)
+        }
+        let demoWallet = FullGramEconomy.shared.demoWallet(accountId: walletAccountId)
         let fgRu = presentationData.strings.baseLanguageCode.hasPrefix("ru")
+        let walletLabel: String
+        if let demoWallet {
+            walletLabel = demoWallet.gram > 0 ? String(format: "%.2f Gram", demoWallet.gram) : (fgRu ? "Активен" : "Active")
+        } else {
+            walletLabel = fgRu ? "Активировать" : "Activate"
+        }
         items[.payment]!.append(PeerInfoScreenDisclosureItem(
             id: 106,
-            label: .text(demoWallet == nil ? (fgRu ? "Активировать" : "Activate") : (fgRu ? "Активен" : "Active")),
+            label: .text(walletLabel),
             text: fgRu ? "Визуальный кошелёк FullGram" : "FullGram Visual Wallet",
             icon: PresentationResourcesSettings.stars,
             action: {

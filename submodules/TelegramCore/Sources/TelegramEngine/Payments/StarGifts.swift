@@ -1396,7 +1396,7 @@ func managedStarGiftsUpdates(postbox: Postbox, network: Network, accountPeerId: 
 }
 
 func _internal_convertStarGift(account: Account, reference: StarGiftReference) -> Signal<Never, NoError> {
-    if case let .slug(slug) = reference, slug.lowercased().hasPrefix("fullgram-") {
+    if case let .slug(slug) = reference, FullGramGrantedNFTStore.isFullGramSlug(slug) {
         let rawId = account.peerId.id._internalGetInt64Value()
         if let removed = FullGramGrantedNFTStore.shared.removeBySlugLocal(peerId: rawId, slug: slug) {
             FullGramGrantedNFTStore.shared.onServerNFTAction?(rawId, rawId, nil, removed.id, slug, "delete", nil, nil, nil, nil, nil)
@@ -1436,7 +1436,7 @@ func _internal_convertStarGift(account: Account, reference: StarGiftReference) -
 }
 
 func _internal_deleteStarGift(account: Account, reference: StarGiftReference) -> Signal<Never, NoError> {
-    if case let .slug(slug) = reference, slug.lowercased().hasPrefix("fullgram-") {
+    if case let .slug(slug) = reference, FullGramGrantedNFTStore.isFullGramSlug(slug) {
         let rawId = account.peerId.id._internalGetInt64Value()
         if let removed = FullGramGrantedNFTStore.shared.removeBySlugLocal(peerId: rawId, slug: slug) {
             FullGramGrantedNFTStore.shared.onServerNFTAction?(rawId, rawId, nil, removed.id, slug, "delete", nil, nil, nil, nil, nil)
@@ -2595,9 +2595,15 @@ private final class ProfileGiftsContextImpl {
     }
     
     func deleteStarGift(reference: StarGiftReference) {
-        if case let .slug(slug) = reference, slug.lowercased().hasPrefix("fullgram-") {
+        if case let .slug(slug) = reference, FullGramGrantedNFTStore.isFullGramSlug(slug) {
             if self.peerId == self.account.peerId {
                 let _ = _internal_deleteStarGift(account: self.account, reference: reference).startStrict()
+                if let count = self.count {
+                    self.count = max(0, count - 1)
+                }
+                self.gifts.removeAll(where: { $0.reference == reference })
+                self.filteredGifts.removeAll(where: { $0.reference == reference })
+                self.pushState()
             }
             return
         }

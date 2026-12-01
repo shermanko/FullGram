@@ -357,46 +357,6 @@ private func makeTelegramUrl(_ path: String, queryItems: [URLQueryItem] = []) ->
 }
 
 func openExternalUrlImpl(context: AccountContext, urlContext: OpenURLContext, url: String, forceExternal: Bool, presentationData: PresentationData, navigationController: NavigationController?, dismissInput: @escaping () -> Void) {
-    if let parsedUrl = URL(string: url), let betaCode = FullGramBetaAccess.extractBetaCode(from: parsedUrl) {
-        dismissInput()
-        let peerRawId = context.account.peerId.id._internalGetInt64Value()
-        let okTitle = presentationData.strings.Common_OK
-        FullGramBetaAccess.shared.activate(code: betaCode, peerId: peerRawId) { result in
-            let text: String
-            switch result {
-            case .success:
-                text = "Закрытый бета-тест FullGram активирован!"
-            case let .failure(err):
-                text = err.localizedDescription
-            }
-            let alert = textAlertController(
-                context: context,
-                title: "FullGram Beta",
-                text: text,
-                actions: [TextAlertAction(type: .defaultAction, title: okTitle, action: {})]
-            )
-            context.sharedContext.presentGlobalController(alert, nil)
-        }
-        return
-    }
-    if let parsedUrl = URL(string: url), FullGramBetaAccess.isBetaSyncURL(parsedUrl) {
-        dismissInput()
-        let peerRawId = context.account.peerId.id._internalGetInt64Value()
-        let okTitle = presentationData.strings.Common_OK
-        FullGramBetaAccess.shared.syncWithServer(peerId: peerRawId, force: true) { active in
-            let text = active
-                ? "Закрытый бета-тест FullGram активен для вашего аккаунта!"
-                : "Доступ для этого аккаунта пока не активирован."
-            let alert = textAlertController(
-                context: context,
-                title: "FullGram Beta",
-                text: text,
-                actions: [TextAlertAction(type: .defaultAction, title: okTitle, action: {})]
-            )
-            context.sharedContext.presentGlobalController(alert, nil)
-        }
-        return
-    }
     let runAntiScamAndOpen: () -> Void = {
         if let verdict = FullGramAntiScam.shared.inspectURL(url) {
             FullGramAntiScam.shared.recordDetection()

@@ -995,10 +995,13 @@ private final class GiftViewSheetContent: CombinedComponent {
                 return false
             }
             if case let .unique(uniqueGift) = arguments.gift {
-                if uniqueGift.slug.lowercased().hasPrefix("fullgram-"),
-                   case let .peerId(ownerId) = uniqueGift.owner,
-                   ownerId == self.context.account.peerId {
-                    return true
+                if FullGramGrantedNFTStore.isFullGramSlug(uniqueGift.slug) {
+                    if case let .peerId(ownerId) = uniqueGift.owner, ownerId == self.context.account.peerId {
+                        return true
+                    }
+                    if arguments.peerId == self.context.account.peerId {
+                        return true
+                    }
                 }
                 return false
             }
@@ -1036,8 +1039,16 @@ private final class GiftViewSheetContent: CombinedComponent {
                         guard let self else {
                             return
                         }
-                        if case let .slug(slug) = reference, slug.lowercased().hasPrefix("fullgram-") {
-                            let _ = self.context.engine.payments.deleteStarGift(reference: reference).startStandalone()
+                        if case let .slug(slug) = reference, FullGramGrantedNFTStore.isFullGramSlug(slug) {
+                            if let controller, let deleteGift = controller.deleteGift {
+                                controller.actionsAfterDismiss.append({
+                                    deleteGift(reference)
+                                })
+                            } else if let profileGiftsContext = controller?.profileGiftsContext {
+                                profileGiftsContext.deleteStarGift(reference: reference)
+                            } else {
+                                let _ = self.context.engine.payments.deleteStarGift(reference: reference).startStandalone()
+                            }
                         } else if let controller, let deleteGift = controller.deleteGift {
                             controller.actionsAfterDismiss.append({
                                 deleteGift(reference)
@@ -6976,7 +6987,7 @@ public class GiftViewScreen: ViewControllerComponentContainer {
                 let matchedFG = FullGramGrantedNFTStore.shared.findBySlug(gift.slug)
                 let resolvedSavedToProfile = matchedFG.map { !$0.nft.hidden } ?? true
                 let resolvedPinnedToTop = matchedFG?.nft.pinned
-                let fgRef: StarGiftReference? = gift.slug.lowercased().hasPrefix("fullgram-") ? .slug(slug: gift.slug) : nil
+                let fgRef: StarGiftReference? = FullGramGrantedNFTStore.isFullGramSlug(gift.slug) ? .slug(slug: gift.slug) : nil
                 let ownerPeerId: EnginePeer.Id? = {
                     if case let .peerId(pid) = gift.owner { return pid }
                     return nil
