@@ -53,15 +53,13 @@ def run_executable_with_output(path, arguments, use_clean_env=True, decode=True,
     else:
         output_data, _ = process.communicate()
 
-    output_string = output_data.decode('utf-8')
-
-    if check_result:
-        if process.returncode != 0:
-            print('Command {} {} finished with non-zero return code and output:\n{}'.format(executable_path, arguments, output_string))
-            sys.exit(1)
+    if check_result and process.returncode != 0:
+        output_string = output_data.decode('utf-8', errors='replace')
+        print('Command {} {} finished with non-zero return code and output:\n{}'.format(executable_path, arguments, output_string))
+        sys.exit(1)
 
     if decode:
-        return output_string
+        return output_data.decode('utf-8')
     else:
         return output_data
 

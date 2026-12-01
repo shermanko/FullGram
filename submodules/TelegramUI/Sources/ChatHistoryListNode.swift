@@ -4269,7 +4269,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                                 expiredMessageStableIds.insert(message.stableId)
                             }
                         } else {
-                            for (member, _) in messages {
+                            for (member, _, _, _, _) in messages {
                                 maybeRemovedInteractivelyMessageIds.append((member.stableId, member.id))
                             }
                         }

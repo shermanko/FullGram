@@ -1,5 +1,9 @@
 # build-system/Make — agent notes
 
+For SSH codesigning repositories, provision the verified Git server host key
+in the build account's SSH known-hosts configuration before running Make.py.
+The codesigning clone and fetch require host-key verification.
+
 ## CI builds in tart VMs (and why every download needs a checksum)
 
 GitLab CI (`.gitlab-ci.yml`) builds, uploads to TestFlight and verifies in tart VMs on the runner host:

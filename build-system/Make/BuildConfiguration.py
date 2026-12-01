@@ -4,8 +4,10 @@ import sys
 import shutil
 import tempfile
 import plistlib
+import shlex
+import subprocess
 
-from BuildEnvironment import run_executable_with_output, check_run_system
+from BuildEnvironment import run_executable_with_output
 from DecryptMatch import decrypt_match_data
 
 class BuildConfiguration:
@@ -111,31 +113,28 @@ def load_codesigning_data_from_git(working_dir, repo_url, temp_key_path, branch,
     if not os.path.exists(working_dir):
         os.makedirs(working_dir, exist_ok=True)
 
-    ssh_command = 'ssh -o LogLevel=ERROR -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null'
-    if temp_key_path is not None:
-        ssh_command += ' -i {}'.format(temp_key_path)
+    if not branch or branch.startswith('-'):
+        raise ValueError('Invalid codesigning branch')
 
-    encrypted_working_dir = working_dir + '/encrypted'
+    ssh_args = ['ssh', '-o', 'LogLevel=ERROR', '-o', 'StrictHostKeyChecking=yes']
+    if temp_key_path is not None:
+        ssh_args.extend(['-i', os.path.abspath(temp_key_path)])
+    git_env = os.environ.copy()
+    git_env['GIT_SSH_COMMAND'] = shlex.join(ssh_args)
+
+    encrypted_working_dir = os.path.join(working_dir, 'encrypted')
     if os.path.exists(encrypted_working_dir):
-        original_working_dir = os.getcwd()
-        os.chdir(encrypted_working_dir)
         if always_fetch:
-            check_run_system('GIT_SSH_COMMAND="{ssh_command}" git fetch --all'.format(ssh_command=ssh_command))
-        check_run_system('git checkout "{branch}"'.format(branch=branch))
+            subprocess.run(['git', 'fetch', '--all'], cwd=encrypted_working_dir, env=git_env, check=True)
+        subprocess.run(['git', 'checkout', branch, '--'], cwd=encrypted_working_dir, check=True)
         if always_fetch:
-            check_run_system('GIT_SSH_COMMAND="{ssh_command}" git pull'.format(ssh_command=ssh_command))
-        os.chdir(original_working_dir)
+            subprocess.run(['git', 'pull'], cwd=encrypted_working_dir, env=git_env, check=True)
     else:
-        os.makedirs(encrypted_working_dir, exist_ok=True)
-        original_working_dir = os.getcwd()
-        os.chdir(working_dir)
-        check_run_system('GIT_SSH_COMMAND="{ssh_command}" git clone --depth=1 {repo_url} -b "{branch}" "{target_path}"'.format(
-            ssh_command=ssh_command,
-            repo_url=repo_url,
-            branch=branch,
-            target_path=encrypted_working_dir
-        ))
-        os.chdir(original_working_dir)
+        subprocess.run(
+            ['git', 'clone', '--depth=1', '--branch', branch, '--', repo_url, encrypted_working_dir],
+            env=git_env,
+            check=True,
+        )
 
     decrypted_working_dir = working_dir + '/decrypted'
     if os.path.exists(decrypted_working_dir):
