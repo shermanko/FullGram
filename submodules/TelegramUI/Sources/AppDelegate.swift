@@ -266,7 +266,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     private var fullGramRestartGenerationValue: Int = 0
     private var fullGramFontRestartObserver: NSObjectProtocol?
     private var fullGramRestartOverlayView: UIView?
-    private weak var fullGramAgreementView: FullGramAgreementView?
+    private var fullGramAgreementWindow: UIWindow?
     private var fullGramBetaObserver: NSObjectProtocol?
     private var fullGramPendingBetaCode: String?
     
@@ -2905,18 +2905,28 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         let version = 1
         guard let window = self.window,
               UserDefaults.standard.integer(forKey: key) < version else { return }
-        if let existing = self.fullGramAgreementView, existing.superview === window {
-            window.bringSubviewToFront(existing)
+        if let existing = self.fullGramAgreementWindow, !existing.isHidden {
+            existing.makeKeyAndVisible()
             return
         }
-        let agreement = FullGramAgreementView()
-        agreement.frame = window.bounds
-        agreement.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        agreement.onAccept = {
-            UserDefaults.standard.set(version, forKey: key)
+        let overlayWindow: UIWindow
+        if #available(iOS 13.0, *) {
+            guard let windowScene = window.windowScene else { return }
+            overlayWindow = UIWindow(windowScene: windowScene)
+        } else {
+            overlayWindow = UIWindow(frame: window.bounds)
         }
-        window.addSubview(agreement)
-        self.fullGramAgreementView = agreement
+        overlayWindow.windowLevel = .alert + 1
+        let controller = FullGramAgreementViewController()
+        controller.onAccept = { [weak self] in
+            UserDefaults.standard.set(version, forKey: key)
+            self?.fullGramAgreementWindow?.isHidden = true
+            self?.fullGramAgreementWindow = nil
+            self?.window?.makeKeyAndVisible()
+        }
+        overlayWindow.rootViewController = controller
+        overlayWindow.makeKeyAndVisible()
+        self.fullGramAgreementWindow = overlayWindow
     }
 
     @MainActor
@@ -3863,6 +3873,25 @@ private final class NavigationBarOverflowMenuReferenceSource: ContextReferenceCo
 
 
 @MainActor
+private final class FullGramAgreementViewController: UIViewController {
+    private let agreementView = FullGramAgreementView()
+    var onAccept: (() -> Void)? {
+        didSet {
+            self.agreementView.onAccept = self.onAccept
+        }
+    }
+
+    override func loadView() {
+        self.view = self.agreementView
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        self.agreementView.updateAcceptance()
+    }
+}
+
+@MainActor
 private final class FullGramAgreementView: UIView, UIScrollViewDelegate {
     private let scroll = UIScrollView()
     private let acceptButton = UIButton(type: .system)
@@ -3899,7 +3928,8 @@ private final class FullGramAgreementView: UIView, UIScrollViewDelegate {
 
         self.scroll.translatesAutoresizingMaskIntoConstraints = false
         self.scroll.delegate = self
-        self.scroll.alwaysBounceVertical = false
+        self.scroll.alwaysBounceVertical = true
+        self.scroll.contentInsetAdjustmentBehavior = .never
         self.addSubview(self.scroll)
         let text = UIStackView()
         text.translatesAutoresizingMaskIntoConstraints = false
@@ -3961,11 +3991,11 @@ private final class FullGramAgreementView: UIView, UIScrollViewDelegate {
         self.updateAcceptance()
     }
 
-    private func updateAcceptance() {
+    fileprivate func updateAcceptance() {
         let height = self.scroll.bounds.height
         let contentHeight = self.scroll.contentSize.height
         guard height > 0, contentHeight > 0 else { return }
-        if self.scroll.contentOffset.y + height >= contentHeight - 1.0 {
+        if self.scroll.contentOffset.y + height >= contentHeight - 2.0 {
             self.reachedEnd = true
         }
         self.acceptButton.isEnabled = self.reachedEnd
@@ -3974,6 +4004,5 @@ private final class FullGramAgreementView: UIView, UIScrollViewDelegate {
     @objc private func accept() {
         guard self.reachedEnd else { return }
         self.onAccept?()
-        self.removeFromSuperview()
     }
 }

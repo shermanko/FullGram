@@ -88,10 +88,6 @@ class BazelCommandLine:
         ]
 
         self.common_release_args = [
-            # Parallelize Swift WMO codegen across cores for faster release builds.
-            '--@build_bazel_rules_swift//swift:copt=-j',
-            f'--@build_bazel_rules_swift//swift:copt={num_threads}',
-
             # Use ThinLTO for fast cross-crate Rust optimization.
             '--@rules_rust//rust/settings:lto=thin',
 
