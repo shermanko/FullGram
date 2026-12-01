@@ -26,9 +26,14 @@ enum FullGramUserLyrics {
     }
 
     static func source(title: String, artist: String?) -> String? {
+        let limit = 1_048_576
         guard let dir = self.directory,
-              let data = try? Data(contentsOf: dir.appendingPathComponent(self.fileKey(title: title, artist: artist) + ".json")),
-              data.count <= 1_048_576,
+              let handle = try? FileHandle(forReadingFrom: dir.appendingPathComponent(self.fileKey(title: title, artist: artist) + ".json")) else {
+            return nil
+        }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: limit + 1),
+              data.count <= limit,
               let entry = try? JSONDecoder().decode(Entry.self, from: data) else {
             return nil
         }
@@ -80,13 +85,11 @@ enum FullGramUserLyrics {
         guard let dir = self.directory else { return false }
         let url = dir.appendingPathComponent(self.fileKey(title: title, artist: artist) + ".json")
         if trimmed.isEmpty {
-            try? FileManager.default.removeItem(at: url)
-            FullGramLyricsFetcher.invalidateCache(title: title, artist: artist)
-            FullGramMiniLyrics.shared.update(title: title, artist: artist, lines: nil)
-            return true
+            return self.remove(title: title, artist: artist)
         }
         guard trimmed.utf8.count <= 512 * 1024,
-              let data = try? JSONEncoder().encode(Entry(updated: Date(), title: title, artist: artist, source: trimmed)) else {
+              let data = try? JSONEncoder().encode(Entry(updated: Date(), title: title, artist: artist, source: trimmed)),
+              data.count <= 1_048_576 else {
             return false
         }
         do {
@@ -108,12 +111,19 @@ enum FullGramUserLyrics {
         }
     }
 
-    static func remove(title: String, artist: String?) {
-        guard let dir = self.directory else { return }
+    static func remove(title: String, artist: String?) -> Bool {
+        guard let dir = self.directory else { return false }
         let url = dir.appendingPathComponent(self.fileKey(title: title, artist: artist) + ".json")
-        try? FileManager.default.removeItem(at: url)
+        do {
+            try FileManager.default.removeItem(at: url)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile {
+            // The desired state already exists.
+        } catch {
+            return false
+        }
         FullGramLyricsFetcher.invalidateCache(title: title, artist: artist)
         FullGramMiniLyrics.shared.update(title: title, artist: artist, lines: nil)
+        return true
     }
 
     @MainActor
@@ -236,7 +246,12 @@ private final class FullGramLyricsEditorViewController: UIViewController {
     }
 
     @objc private func resetTapped() {
-        FullGramUserLyrics.remove(title: self.trackTitle, artist: self.artist)
+        guard FullGramUserLyrics.remove(title: self.trackTitle, artist: self.artist) else {
+            let alert = UIAlertController(title: "Не удалось сбросить текст", message: nil, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "OK", style: .default))
+            self.present(alert, animated: true)
+            return
+        }
         self.dismiss(animated: true) { [onSaved] in
             onSaved(nil)
         }

@@ -4893,7 +4893,12 @@ func fullGramOtherCategoryController(context: AccountContext) -> ViewController 
             pushImpl?(fullGramBadgesController(context: context))
         },
         exportBackup: {
-            guard let url = FullGramBackup.exportToTemporaryFile() else { return }
+            guard let url = FullGramBackup.exportToTemporaryFile() else {
+                let alert = UIAlertController(title: "Не удалось сохранить бэкап", message: "Проверьте свободное место и размер настроек и плагинов.", preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "OK", style: .default))
+                presentNativeImpl?(alert)
+                return
+            }
             let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
             activity.completionWithItemsHandler = { _, _, _, _ in
                 try? FileManager.default.removeItem(at: url)

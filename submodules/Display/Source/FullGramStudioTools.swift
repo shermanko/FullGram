@@ -550,7 +550,8 @@ public enum FullGramArchiveParser {
         var eocdOffset: Int?
         var i = data.count - 22
         while i >= searchStart {
-            if readUInt32LE(data, at: i) == 0x06054B50 {
+            if readUInt32LE(data, at: i) == 0x06054B50,
+               Int(readUInt16LE(data, at: i + 20)) == data.count - i - 22 {
                 eocdOffset = i
                 break
             }
@@ -558,12 +559,15 @@ public enum FullGramArchiveParser {
         }
         if let eocd = eocdOffset {
             let cdOffset = Int(readUInt32LE(data, at: eocd + 16))
+            let cdSize = Int(readUInt32LE(data, at: eocd + 12))
             let totalEntries = Int(readUInt16LE(data, at: eocd + 10))
-            if cdOffset >= 0 && cdOffset < data.count && totalEntries > 0 && totalEntries <= 20_000 {
+            if cdOffset <= eocd && cdSize <= eocd - cdOffset && totalEntries > 0 && totalEntries <= 20_000 {
+                let cdEnd = cdOffset + cdSize
                 var result: [FullGramArchiveEntry] = []
                 var cursor = cdOffset
                 for _ in 0 ..< totalEntries {
-                    guard cursor + 46 <= data.count, readUInt32LE(data, at: cursor) == 0x02014B50 else { break }
+                    guard cursor <= cdEnd - 46, readUInt32LE(data, at: cursor) == 0x02014B50 else { break }
+                    let flags = readUInt16LE(data, at: cursor + 8)
                     let method = readUInt16LE(data, at: cursor + 10)
                     let compSize = UInt64(readUInt32LE(data, at: cursor + 20))
                     let uncompSize = UInt64(readUInt32LE(data, at: cursor + 24))
@@ -572,7 +576,8 @@ public enum FullGramArchiveParser {
                     let commentLen = Int(readUInt16LE(data, at: cursor + 32))
                     let localOffset = UInt64(readUInt32LE(data, at: cursor + 42))
                     let headerEnd = cursor + 46
-                    guard headerEnd + nameLen <= data.count else { break }
+                    let next = headerEnd + nameLen + extraLen + commentLen
+                    guard next <= cdEnd else { break }
                     let nameData = data.subdata(in: headerEnd ..< (headerEnd + nameLen))
                     let name = String(data: nameData, encoding: .utf8) ?? String(data: nameData, encoding: .isoLatin1) ?? "entry"
                     let isDir = name.hasSuffix("/")
@@ -583,9 +588,9 @@ public enum FullGramArchiveParser {
                         method: method,
                         localHeaderOffset: localOffset,
                         isDirectory: isDir,
-                        isExtractable: !isDir && (method == 0 || method == 8)
+                        isExtractable: !isDir && (flags & 0x0001) == 0 && (method == 0 || method == 8)
                     ))
-                    cursor = headerEnd + nameLen + extraLen + commentLen
+                    cursor = next
                 }
                 if !result.isEmpty { return result }
             }
@@ -595,6 +600,7 @@ public enum FullGramArchiveParser {
         var offset = 0
         while offset + 30 <= data.count && fallback.count < 5_000 {
             if readUInt32LE(data, at: offset) == 0x04034B50 {
+                let flags = readUInt16LE(data, at: offset + 6)
                 let method = readUInt16LE(data, at: offset + 8)
                 let compSize = UInt64(readUInt32LE(data, at: offset + 18))
                 let uncompSize = UInt64(readUInt32LE(data, at: offset + 22))
@@ -612,7 +618,7 @@ public enum FullGramArchiveParser {
                         method: method,
                         localHeaderOffset: UInt64(offset),
                         isDirectory: isDir,
-                        isExtractable: !isDir && (method == 0 || method == 8) && (nameStart + nameLen + extraLen + Int(compSize) <= data.count)
+                        isExtractable: !isDir && (flags & 0x0001) == 0 && (method == 0 || method == 8) && (nameStart + nameLen + extraLen + Int(compSize) <= data.count)
                     ))
                     let step = 30 + nameLen + extraLen + Int(compSize)
                     if step > 0 {
@@ -633,6 +639,8 @@ public enum FullGramArchiveParser {
         let off = Int(entry.localHeaderOffset)
         guard off >= 0, off <= data.count - 30, readUInt32LE(data, at: off) == 0x04034B50 else { return nil }
         let gpFlags = readUInt16LE(data, at: off + 6)
+        guard (gpFlags & 0x0001) == 0,
+              readUInt16LE(data, at: off + 8) == entry.method else { return nil }
         let hasDataDescriptor = (gpFlags & 0x0008) != 0
         let nameLen = Int(readUInt16LE(data, at: off + 26))
         let extraLen = Int(readUInt16LE(data, at: off + 28))
@@ -686,6 +694,7 @@ public enum FullGramArchiveParser {
                 stream.dst_ptr = dstBase
                 stream.dst_size = chunkSize
                 while true {
+                    let bytesBefore = stream.src_size
                     let status = compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
                     let produced = chunkSize - stream.dst_size
                     if produced > 0 {
@@ -702,7 +711,7 @@ public enum FullGramArchiveParser {
                     if status == COMPRESSION_STATUS_ERROR {
                         return false
                     }
-                    if produced == 0 && stream.src_size == 0 {
+                    if produced == 0 && stream.src_size == bytesBefore {
                         return false
                     }
                 }
@@ -711,10 +720,10 @@ public enum FullGramArchiveParser {
         return ok ? out : nil
     }
 
-    private static func readVInt(_ data: Data, cursor: inout Int) -> UInt64? {
+    private static func readVInt(_ data: Data, cursor: inout Int, end: Int) -> UInt64? {
         var value: UInt64 = 0
         var shift: UInt64 = 0
-        while cursor < data.count && shift < 63 {
+        while cursor < end && shift < 63 {
             let b = data[cursor]
             cursor += 1
             value |= UInt64(b & 0x7F) << shift
@@ -731,34 +740,34 @@ public enum FullGramArchiveParser {
         var cursor = 8
         while cursor + 6 <= data.count && entries.count < 5_000 {
             cursor += 4 // CRC32
-            guard let headerSize = readVInt(data, cursor: &cursor), headerSize > 0 else { break }
+            guard let headerSize = readVInt(data, cursor: &cursor, end: data.count), headerSize > 0 else { break }
             let headerStart = cursor
             let remaining = data.count - headerStart
             guard headerSize <= UInt64(remaining) else { break }
             let headerEnd = headerStart + Int(headerSize)
-            guard let blockType = readVInt(data, cursor: &cursor),
-                  let blockFlags = readVInt(data, cursor: &cursor) else { break }
+            guard let blockType = readVInt(data, cursor: &cursor, end: headerEnd),
+                  let blockFlags = readVInt(data, cursor: &cursor, end: headerEnd) else { break }
             var bodyPos = cursor
             if (blockFlags & 0x01) != 0 {
                 // HFL_EXTRA: extraAreaSize precedes HFL_DATA in RAR5 headers
-                guard readVInt(data, cursor: &bodyPos) != nil, bodyPos <= headerEnd else { break }
+                guard readVInt(data, cursor: &bodyPos, end: headerEnd) != nil else { break }
             }
             var dataSize: UInt64 = 0
             if (blockFlags & 0x02) != 0 {
-                guard let ds = readVInt(data, cursor: &bodyPos), bodyPos <= headerEnd else { break }
+                guard let ds = readVInt(data, cursor: &bodyPos, end: headerEnd) else { break }
                 dataSize = ds
             }
             if blockType == 2 {
                 // File header (blockType 2)
                 var pos = bodyPos
-                let fileFlags = readVInt(data, cursor: &pos) ?? 0
-                let unpSize = readVInt(data, cursor: &pos) ?? 0
-                _ = readVInt(data, cursor: &pos) // attrs
-                if (fileFlags & 0x02) != 0 && pos + 4 <= headerEnd { pos += 4 } // mtime
-                if (fileFlags & 0x04) != 0 && pos + 4 <= headerEnd { pos += 4 } // crc32
-                _ = readVInt(data, cursor: &pos) // compression info
-                _ = readVInt(data, cursor: &pos) // host os
-                if let nameLen = readVInt(data, cursor: &pos), nameLen > 0 && nameLen <= 4096 && headerEnd - pos >= Int(nameLen) {
+                guard let fileFlags = readVInt(data, cursor: &pos, end: headerEnd),
+                      let unpSize = readVInt(data, cursor: &pos, end: headerEnd),
+                      readVInt(data, cursor: &pos, end: headerEnd) != nil else { break } // attrs
+                if (fileFlags & 0x02) != 0 { pos += 4 } // mtime
+                if (fileFlags & 0x04) != 0 { pos += 4 } // crc32
+                guard readVInt(data, cursor: &pos, end: headerEnd) != nil, // compression info
+                      readVInt(data, cursor: &pos, end: headerEnd) != nil else { break } // host os
+                if let nameLen = readVInt(data, cursor: &pos, end: headerEnd), nameLen > 0 && nameLen <= 4096 && headerEnd - pos >= Int(nameLen) {
                     let nameData = data.subdata(in: pos ..< (pos + Int(nameLen)))
                     let name = String(data: nameData, encoding: .utf8) ?? "file"
                     let isDir = (fileFlags & 0x01) != 0 || name.hasSuffix("/")
@@ -790,7 +799,8 @@ public enum FullGramArchiveParser {
             let headSize = Int(readUInt16LE(data, at: cursor + 5))
             guard headSize >= 7 && cursor + headSize <= data.count else { break }
             var addSize: UInt64 = 0
-            if (headFlags & 0x8000) != 0 && cursor + 11 <= data.count {
+            if (headFlags & 0x8000) != 0 {
+                guard headSize >= 11 else { break }
                 addSize = UInt64(readUInt32LE(data, at: cursor + 7))
             }
             let isLarge = (headFlags & 0x0100) != 0
@@ -1034,7 +1044,14 @@ public final class FullGramArchivePreviewController: ViewController, UITableView
         }
         let safeBaseName = sanitized
         let outURL = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("fg_archive_\(UUID().uuidString)_\(safeBaseName)")
-        try? fileData.write(to: outURL, options: .atomic)
+        do {
+            try fileData.write(to: outURL, options: .atomic)
+        } catch {
+            let alert = UIAlertController(title: "Не удалось сохранить извлечённый файл", message: error.localizedDescription, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "OK", style: .default))
+            self.present(alert, animated: true)
+            return
+        }
 
         if FullGramDocumentViewerController.isSupportedDocument(fileName: safeBaseName, mimeType: "") {
             let viewer = FullGramDocumentViewerController(fileURL: outURL, fileName: safeBaseName, canShare: true)

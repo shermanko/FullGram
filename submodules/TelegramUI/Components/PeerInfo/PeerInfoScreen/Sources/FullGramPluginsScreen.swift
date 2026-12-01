@@ -247,7 +247,7 @@ fn on_outgoing_message(ctx: Context) -> Option<String> {
                 do {
                     let saved = try FullGramPluginManager.shared.importPlugin(from: url)
                     bump()
-                    let alert = UIAlertController(title: "Плагин установлен", message: "«\(saved.name)» [\(saved.language.displayName)] импортирован и включён.", preferredStyle: .alert)
+                    let alert = UIAlertController(title: "Плагин импортирован", message: "«\(saved.name)» [\(saved.language.displayName)] отключён. Проверьте код и разрешения перед включением.", preferredStyle: .alert)
                     alert.addAction(UIAlertAction(title: "OK", style: .default))
                     presentNativeImpl?(alert)
                 } catch {

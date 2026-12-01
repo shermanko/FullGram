@@ -465,7 +465,7 @@ public final class FullGramAutoResponderSettings {
             let previous = self.mode
             UserDefaults.standard.set(newValue.rawValue, forKey: self.modeKey)
             if previous == .off && newValue != .off {
-                self.enabledSinceTimestamp = Int32(Date().timeIntervalSince1970)
+                self.enabledSinceTimestamp = Int32(clamping: Int64(Date().timeIntervalSince1970))
                 self.resetCooldowns()
             }
             NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
@@ -521,7 +521,10 @@ public final class FullGramAutoResponderSettings {
     public var enabledSinceTimestamp: Int32 {
         get {
             let val = UserDefaults.standard.integer(forKey: self.enabledSinceKey)
-            return val > 0 ? Int32(val) : Int32(Date().timeIntervalSince1970)
+            if val > 0, let timestamp = Int32(exactly: val) {
+                return timestamp
+            }
+            return Int32(clamping: Int64(Date().timeIntervalSince1970))
         }
         set {
             UserDefaults.standard.set(Int(newValue), forKey: self.enabledSinceKey)

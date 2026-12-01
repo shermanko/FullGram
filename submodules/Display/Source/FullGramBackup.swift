@@ -26,6 +26,10 @@ public enum FullGramBackup {
     private static let excludedPrivacyKeys: Set<String> = [
         "fullgram.privacy.faceIdEnabled",
         "fullgram.privacy.lockedChats",
+        "fullgram.extras.privateMode",
+        "fullgram.extras.privateModeHidePreviews",
+        "fullgram.extras.privateModeHideUsername",
+        "fullgram.extras.hidePhoneNumber",
         "fullgram.plugins.catalogURL",
         "fullgram.plugins.systemEnabled",
         "fullgram.plugins.backgroundEnabled",
@@ -41,6 +45,13 @@ public enum FullGramBackup {
         "fullgram.ai.allowChatList",
         "fullgram.ai.allowDraft",
         "fullgram.ai.allowConfirmSend",
+        "fullgram.ai.enabled",
+        "fullgram.autoResponder.mode",
+        "fullgram.autoResponder.customText",
+        "fullgram.autoResponder.cooldownSec",
+        "fullgram.autoResponder.groupsMention",
+        "fullgram.autoResponder.enabledSince",
+        "fullgram.autoResponder.sentCount",
         "fullgram.badges.url",
         "fullgram.appearance.customFonts",
         "fullgram.appearance.slowMotion",
@@ -67,6 +78,24 @@ public enum FullGramBackup {
     private static let maxBackupBytes = 8 * 1024 * 1024
     private static let maxImportedPlugins = 200
     private static let maxPluginCodeBytes = 256 * 1024
+    private static let backupVersion = 1
+
+    private static func isPortableKey(_ key: String) -> Bool {
+        return Self.trackedPrefixes.contains(where: { key.hasPrefix($0) })
+            && !Self.excludedPrivacyKeys.contains(key)
+            && !key.hasPrefix("fullgram.appearance.fontPS.")
+            && !key.hasPrefix("fullgram.flags.")
+            && !key.hasPrefix("fullgram.watchdog.")
+            && !key.hasPrefix("fullgram.plugin.store.")
+    }
+
+    private static func decodeBackup(_ data: Data) throws -> FullGramBackupPayload {
+        let payload = try JSONDecoder().decode(FullGramBackupPayload.self, from: data)
+        guard payload.version == Self.backupVersion else {
+            throw NSError(domain: "FullGramBackup", code: 2, userInfo: [NSLocalizedDescriptionKey: "Неподдерживаемая версия резервной копии"])
+        }
+        return payload
+    }
 
     private static func readBackupData(url: URL) throws -> Data {
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
@@ -93,8 +122,7 @@ public enum FullGramBackup {
         var floatArrays: [String: [Float]] = [:]
 
         for (key, value) in dict {
-            guard Self.trackedPrefixes.contains(where: { key.hasPrefix($0) }) else { continue }
-            guard !Self.excludedPrivacyKeys.contains(key) else { continue }
+            guard Self.isPortableKey(key) else { continue }
             if let n = value as? NSNumber {
                 if CFGetTypeID(n) == CFBooleanGetTypeID() {
                     bools[key] = n.boolValue
@@ -120,7 +148,7 @@ public enum FullGramBackup {
         }
 
         let payload = FullGramBackupPayload(
-            version: 1,
+            version: Self.backupVersion,
             exportedAt: Date().timeIntervalSince1970,
             boolDefaults: bools,
             intDefaults: ints,
@@ -128,16 +156,19 @@ public enum FullGramBackup {
             stringDefaults: strings,
             stringArrayDefaults: stringArrays,
             floatArrayDefaults: floatArrays,
-            plugins: FullGramPluginManager.shared.allPlugins()
+            plugins: FullGramPluginManager.shared.allPlugins().filter { !$0.isBuiltIn }
         )
 
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(payload) else { return nil }
+        guard payload.plugins.count <= Self.maxImportedPlugins,
+              payload.plugins.allSatisfy({ $0.code.utf8.count <= Self.maxPluginCodeBytes }),
+              let data = try? encoder.encode(payload),
+              data.count <= Self.maxBackupBytes else { return nil }
 
         let df = DateFormatter()
         df.dateFormat = "yyyy-MM-dd_HH-mm"
-        let filename = "FullGram-Backup-\(df.string(from: Date())).fullgram"
+        let filename = "FullGram-Backup-\(df.string(from: Date()))-\(UUID().uuidString).fullgram"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
         do {
             try data.write(to: url, options: .atomic)
@@ -153,7 +184,7 @@ public enum FullGramBackup {
             if accessed { url.stopAccessingSecurityScopedResource() }
         }
         let data = try Self.readBackupData(url: url)
-        let payload = try JSONDecoder().decode(FullGramBackupPayload.self, from: data)
+        let payload = try Self.decodeBackup(data)
         let domains = payload.stringArrayDefaults[Self.antiScamWhitelistKey] ?? []
         let totalSettings = payload.boolDefaults.count
             + payload.intDefaults.count
@@ -175,14 +206,12 @@ public enum FullGramBackup {
             if accessed { url.stopAccessingSecurityScopedResource() }
         }
         let data = try Self.readBackupData(url: url)
-        let payload = try JSONDecoder().decode(FullGramBackupPayload.self, from: data)
+        let payload = try Self.decodeBackup(data)
 
         var count = 0
         let defaults = UserDefaults.standard
         let isAllowedKey: (String) -> Bool = { key in
-            Self.trackedPrefixes.contains(where: { key.hasPrefix($0) })
-                && !Self.excludedPrivacyKeys.contains(key)
-                && !key.hasPrefix("fullgram.appearance.fontPS.")
+            Self.isPortableKey(key)
                 && (key != Self.antiScamWhitelistKey || allowAntiScamWhitelist)
         }
         for (k, v) in payload.boolDefaults where isAllowedKey(k) {
@@ -223,14 +252,15 @@ public enum FullGramBackup {
         FullGramBadges.invalidateCache()
 
         var importedPlugins = 0
-        for plugin in payload.plugins.prefix(Self.maxImportedPlugins) where plugin.code.utf8.count <= Self.maxPluginCodeBytes {
+        for plugin in payload.plugins.lazy.filter({ !$0.isBuiltIn }).prefix(Self.maxImportedPlugins) where plugin.code.utf8.count <= Self.maxPluginCodeBytes {
             // Imported code is never auto-run: the user must enable each plugin explicitly.
             FullGramPluginManager.shared.savePlugin(
-                id: plugin.id,
+                id: UUID().uuidString,
                 name: plugin.name,
                 language: plugin.language,
                 code: plugin.code,
-                enabled: false
+                enabled: false,
+                backgroundEnabled: false
             )
             importedPlugins += 1
         }

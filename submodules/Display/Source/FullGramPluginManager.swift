@@ -935,7 +935,8 @@ public final class FullGramPluginManager: @unchecked Sendable {
             language = .lua
         }
         let fallbackName = baseName.isEmpty ? "Импортированный плагин" : baseName
-        return self.savePlugin(id: nil, name: fallbackName, language: language, code: code, enabled: true)
+        // A file must not choose the identity or activation state of an installed plugin.
+        return self.savePlugin(id: UUID().uuidString, name: fallbackName, language: language, code: code, enabled: false, backgroundEnabled: false)
     }
 
     public func exportFileURL(forPluginId id: String) -> URL? {
@@ -944,8 +945,12 @@ public final class FullGramPluginManager: @unchecked Sendable {
         defer { self.lock.unlock() }
         guard let item = self.descriptors.first(where: { $0.id == id }) else { return nil }
         let url = self.pluginsDirectoryURL.appendingPathComponent("\(item.id).\(item.language.fileExtension)")
-        try? item.code.write(to: url, atomically: true, encoding: .utf8)
-        return url
+        do {
+            try item.code.write(to: url, atomically: true, encoding: .utf8)
+            return url
+        } catch {
+            return nil
+        }
     }
 
     public func reloadRuntime() {

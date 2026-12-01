@@ -3044,7 +3044,7 @@ public enum FullGramDesignWatchdog {
             defaults.set(0, forKey: self.launchStreakKey)
         } else {
             let pending = defaults.bool(forKey: self.pendingKey)
-            let streak = defaults.integer(forKey: self.launchStreakKey) + 1
+            let streak = min(1, max(0, defaults.integer(forKey: self.launchStreakKey))) + 1
             defaults.set(streak, forKey: self.launchStreakKey)
 
             if pending && streak >= 2 {
