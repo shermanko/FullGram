@@ -4225,7 +4225,10 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         
         var interactiveDeleteStableIds = Set<UInt32>()
         var expiredMessageStableIds = Set<UInt32>()
-        if let previousHistoryView = self.historyView, transition.options.contains(.AnimateInsertion) {
+        // A history update can remove messages without animating list insertions.
+        if !transition.deleteItems.isEmpty,
+           let previousHistoryView = self.historyView,
+           previousHistoryView.id == transition.historyView.id {
             var existingStableIds = Set<UInt32>()
             for entry in transition.historyView.filteredEntries {
                 switch entry {
@@ -4282,11 +4285,11 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             
             let testIds = maybeRemovedInteractivelyMessageIds.map { $0.1 }
             var deletedIds = Set(self.context.engine.messages.synchronouslyIsMessageDeletedInteractively(ids: testIds))
-            deletedIds.formUnion(self.ignoreMessageIds)
+            deletedIds.formUnion(transition.historyView.ignoreMessageIds)
             for (stableId, id, isExpiredCandidate) in maybeRemovedInteractivelyMessageIds {
                 if deletedIds.contains(id) {
                     interactiveDeleteStableIds.insert(stableId)
-                } else if isExpiredCandidate {
+                } else if isExpiredCandidate, transition.options.contains(.AnimateInsertion) {
                     expiredMessageStableIds.insert(stableId)
                 }
             }
@@ -4297,7 +4300,8 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         let deleteStyle = interactiveDeleteStableIds.count > 1
             ? (effectSettings.batchDeleteAnimationStyle ?? effectSettings.deleteAnimationStyle)
             : effectSettings.deleteAnimationStyle
-        if !interactiveDeleteStableIds.isEmpty, self.allowDustEffect, deleteStyle != .none, !UIAccessibility.isReduceMotionEnabled, self.view.window != nil {
+        // The server dust-effect switch applies to DustEffectLayer below.
+        if !interactiveDeleteStableIds.isEmpty, deleteStyle != .none, !UIAccessibility.isReduceMotionEnabled, self.view.window != nil {
             let hostView = UIView(frame: self.bounds)
             hostView.isUserInteractionEnabled = false
             hostView.clipsToBounds = true
