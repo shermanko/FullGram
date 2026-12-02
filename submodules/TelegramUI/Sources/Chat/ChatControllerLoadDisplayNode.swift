@@ -2135,6 +2135,7 @@ extension ChatControllerImpl {
                         let _ = self.context.engine.messages.deleteMessagesInteractively(messageIds: Array(messageIds), type: actions.options == .deleteLocally ? .forLocalPeer : .forEveryone).startStandalone()
                         completion(.dismissWithoutContent)
                     } else if (messages.first?.flags.isSending ?? false) {
+                        self.chatDisplayNode.historyNode.animateFullGramDeletion(messageIds: messageIds, includeWholeAlbums: true)
                         let _ = self.context.engine.messages.deleteMessagesInteractively(messageIds: Array(messageIds), type: .forEveryone, deleteAllInGroup: true).startStandalone()
                         completion(.dismissWithoutContent)
                     } else {

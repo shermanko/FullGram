@@ -420,6 +420,7 @@ extension ChatControllerImpl {
     }
         
     func beginDeleteMessagesWithUndo(messageIds: Set<EngineMessage.Id>, type: InteractiveMessagesDeletionType) {
+        self.chatDisplayNode.historyNode.animateFullGramDeletion(messageIds: messageIds)
         var deleteImmediately = false
         if case .forEveryone = type {
             deleteImmediately = true
