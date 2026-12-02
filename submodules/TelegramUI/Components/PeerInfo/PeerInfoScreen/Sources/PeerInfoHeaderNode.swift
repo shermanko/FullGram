@@ -701,7 +701,10 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         }
         let musicHeight: CGFloat = hasBackground || self.isAvatarExpanded ? 24.0 : 16.0
         let bottomInset: CGFloat = currentSavedMusic != nil ? musicHeight : 0.0
-        let balanceInset: CGFloat = currentWalletBalance != nil ? 32.0 : 0.0
+        let fullGramBalance: Double? = !metrics.isTablet && !self.isSettings && (self.isMyProfile || peer?.id == self.context.account.peerId)
+            ? FullGramEconomy.shared.demoWallet(accountId: self.context.account.peerId.toInt64())?.gram
+            : nil
+        let balanceInset: CGFloat = (fullGramBalance != nil || currentWalletBalance != nil) ? 32.0 : 0.0
         
         let isLandscape = containerInset > 16.0
         
@@ -2148,7 +2151,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             self.avatarListNode.avatarContainerNode.canAttachVideo = false
         }
         
-        if currentWalletBalance != nil && !self.isAvatarExpanded && !self.isSettings {
+        if balanceInset > 0.0 && !self.isAvatarExpanded && !self.isSettings {
             let balanceBottom = max(subtitleFrame.maxY, usernameFrame.maxY) + 8.0 + 20.0
             let contentBelowBalance: CGFloat = self.isMyProfile ? 16.0 : 12.0 + 58.0 + 16.0
             let existingHeaderExtension: CGFloat = self.isMyProfile ? 20.0 : 99.0
@@ -2672,14 +2675,20 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             }
         }
         
-        if let currentWalletBalance {
+        if fullGramBalance != nil || currentWalletBalance != nil {
             let balance = self.walletBalance ?? {
                 let componentView = ComponentView<Empty>()
                 self.walletBalance = componentView
                 return componentView
             }()
-            let formattedBalance = formatTonAmountText(currentWalletBalance, dateTimeFormat: presentationData.dateTimeFormat, maxDecimalPositions: 2)
             let decimalSeparator = presentationData.dateTimeFormat.decimalSeparator
+            let ru = presentationData.strings.baseLanguageCode.hasPrefix("ru")
+            let formattedBalance: String
+            if let fullGramBalance {
+                formattedBalance = String(format: "%.2f", fullGramBalance).replacingOccurrences(of: ".", with: decimalSeparator)
+            } else {
+                formattedBalance = formatTonAmountText(currentWalletBalance ?? 0, dateTimeFormat: presentationData.dateTimeFormat, maxDecimalPositions: 2)
+            }
             let isOverlay = self.isAvatarExpanded || hasBackground
             let primaryColor = isOverlay ? UIColor.white : presentationData.theme.list.itemPrimaryTextColor
             let isColoredBackground = hasBackground && !self.isAvatarExpanded
@@ -2691,7 +2700,9 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             } else {
                 iconColor = presentationData.theme.list.itemAccentColor
             }
-            let balanceTitle = presentationData.strings.Wallet_Send_Balance("").string.trimmingCharacters(in: .whitespacesAndNewlines)
+            let balanceTitle = fullGramBalance != nil
+                ? (ru ? "Баланс FullGram" : "FullGram balance")
+                : presentationData.strings.Wallet_Send_Balance("").string.trimmingCharacters(in: .whitespacesAndNewlines)
             // Shrink unusually long amounts/localizations to fit the profile band.
             let maximumBalanceWidth = max(1.0, width - stripLeft - stripRight - 32.0)
             let titleWidth = (balanceTitle as NSString).size(withAttributes: [.font: Font.regular(12.0)]).width
@@ -2722,17 +2733,20 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                         AnyComponentWithIdentity(
                             id: "amount",
                             component: AnyComponent(MultilineTextComponent(text: .plain(amountText)))
-                        ),
+                        )
+                    ] + (fullGramBalance != nil ? [] : [
                         AnyComponentWithIdentity(
                             id: "arrow",
                             component: AnyComponent(BundleIconComponent(name: "Item List/InlineTextRightArrow", tintColor: primaryColor))
                         )
-                    ], spacing: 4.0)),
+                    ]), spacing: 4.0)),
                     background: AnyComponent(RoundedRectangle(color: contentButtonBackgroundColor, cornerRadius: 10.0)),
                     minSize: CGSize(width: 0.0, height: 20.0),
                     contentInsets: UIEdgeInsets(top: 1.0, left: 8.0, bottom: 1.0, right: 8.0),
                     action: { [weak self] in
-                        self?.openWallet?()
+                        if fullGramBalance == nil {
+                            self?.openWallet?()
+                        }
                     }
                 )),
                 environment: {},
@@ -2753,8 +2767,11 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             }
             if let balanceView = balance.view {
                 balanceView.isAccessibilityElement = true
-                balanceView.accessibilityLabel = presentationData.strings.Wallet_Send_Balance(formattedBalance).string
-                balanceView.accessibilityTraits = .button
+                balanceView.accessibilityLabel = fullGramBalance != nil
+                    ? "\(balanceTitle) \(formattedBalance) Gram"
+                    : presentationData.strings.Wallet_Send_Balance(formattedBalance).string
+                balanceView.accessibilityTraits = fullGramBalance != nil ? .staticText : .button
+                balanceView.isUserInteractionEnabled = fullGramBalance == nil
                 if balanceView.superview == nil {
                     // Newly loaded balance fades in at its final position.
                     ContainedViewLayoutTransition.immediate.updateFrame(view: balanceView, frame: balanceFrame)
@@ -2910,7 +2927,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                 }
             }
         }
-        if currentWalletBalance == nil, let balance = self.walletBalance {
+        if fullGramBalance == nil, currentWalletBalance == nil, let balance = self.walletBalance {
             self.walletBalance = nil
             balance.view?.isUserInteractionEnabled = false
             if transition.isAnimated {

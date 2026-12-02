@@ -195,6 +195,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
     
     override public func asyncLayoutContent() -> (_ item: ChatMessageBubbleContentItem, _ layoutConstants: ChatMessageItemLayoutConstants, _ preparePosition: ChatMessageBubblePreparePosition, _ messageSelection: Bool?, _ constrainedSize: CGSize, _ avatarInset: CGFloat) -> (ChatMessageBubbleContentProperties, CGSize?, CGFloat, (CGSize, ChatMessageBubbleContentPosition) -> (CGFloat, (CGFloat) -> (CGSize, (ListViewItemUpdateAnimation, Bool, ListViewItemApply?) -> Void))) {
         let previousItem = self.item
+        let isPhone = UIDevice.current.userInterfaceIdiom == .phone
         
         let textLayout = InteractiveTextNodeWithEntities.asyncLayout(self.textNode)
         let statusLayout = ChatMessageDateAndStatusNode.asyncLayout(self.statusNode)
@@ -862,7 +863,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
 
                 let giftCardSize: CGSize
                 if let giftPayload = fullGramGiftPayload {
-                    giftCardSize = FullGramChatGiftCardView.preferredSize(for: giftPayload, maxWidth: max(220.0, constrainedSize.width - 24.0))
+                    giftCardSize = FullGramChatGiftCardView.preferredSize(for: giftPayload, maxWidth: max(220.0, constrainedSize.width - 24.0), isPhone: isPhone)
                 } else {
                     giftCardSize = .zero
                 }
@@ -1050,7 +1051,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                                     height: giftCardSize.height
                                 )
                                 let authorDisplayName: String = {
-                                    if !giftPayload.senderName.isEmpty {
+                                    if giftPayload.kind != .ton && !giftPayload.senderName.isEmpty {
                                         return giftPayload.senderName
                                     }
                                     if let author = item.message.author {
@@ -2112,6 +2113,8 @@ private final class FullGramChatGiftCardView: UIView {
 
     private let fallbackGlowView = UIView()
     private let fallbackEmojiLabel = UILabel()
+    private let gramIconView = UIImageView(image: UIImage(bundleImageName: "Wallet/TransactionGram"))
+    private let gramHighlightView = UIImageView(image: UIImage(bundleImageName: "Wallet/TransactionGramHighlight"))
 
     private let ribbonImageView = UIImageView()
     private let ribbonLabel = UILabel()
@@ -2138,8 +2141,15 @@ private final class FullGramChatGiftCardView: UIView {
     private var resolvedUniqueGift: StarGift.UniqueGift?
     private var resolvedStarGift: StarGift.Gift?
     private let giftResolveDisposable = MetaDisposable()
+    private var usesInlineGramCard: Bool {
+        self.payload?.kind == .ton && self.traitCollection.userInterfaceIdiom == .phone
+    }
 
-    static func preferredSize(for payload: FullGramChatGiftPayload, maxWidth: CGFloat) -> CGSize {
+    static func preferredSize(for payload: FullGramChatGiftPayload, maxWidth: CGFloat, isPhone: Bool) -> CGSize {
+        if payload.kind == .ton && isPhone {
+            let hasComment = !payload.comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return CGSize(width: min(248.0, maxWidth), height: hasComment ? 211.0 : 166.0)
+        }
         let plaqueWidth: CGFloat = 224.0
         let servicePillHeight: CGFloat = 22.0
         let serviceGap: CGFloat = 9.0
@@ -2215,6 +2225,11 @@ private final class FullGramChatGiftCardView: UIView {
         self.fallbackEmojiLabel.textAlignment = .center
         self.fallbackEmojiLabel.isUserInteractionEnabled = false
         self.plaqueView.addSubview(self.fallbackEmojiLabel)
+        for imageView in [self.gramIconView, self.gramHighlightView] {
+            imageView.contentMode = .scaleAspectFit
+            imageView.isHidden = true
+            self.plaqueView.addSubview(imageView)
+        }
 
         self.titleLabel.font = Font.semibold(15.5)
         self.titleLabel.textColor = .white
@@ -2297,6 +2312,29 @@ private final class FullGramChatGiftCardView: UIView {
         self.giftResolveDisposable.set(nil)
     }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        self.updateGramAnimation()
+    }
+
+    private func updateGramAnimation() {
+        let key = "fullGramShimmer"
+        guard self.usesInlineGramCard, self.window != nil, !UIAccessibility.isReduceMotionEnabled else {
+            self.gramHighlightView.layer.removeAnimation(forKey: key)
+            self.gramHighlightView.alpha = 1.0
+            return
+        }
+        guard self.gramHighlightView.layer.animation(forKey: key) == nil else { return }
+        let shine = CABasicAnimation(keyPath: "opacity")
+        shine.fromValue = 0.35
+        shine.toValue = 1.0
+        shine.duration = 0.85
+        shine.autoreverses = true
+        shine.repeatCount = .infinity
+        shine.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        self.gramHighlightView.layer.add(shine, forKey: key)
+    }
+
     func configure(
         context: AccountContext,
         presentationData: ChatPresentationData,
@@ -2306,11 +2344,21 @@ private final class FullGramChatGiftCardView: UIView {
         peerId: Int64,
         authorName: String
     ) {
+        let changedPayload = self.payload?.giftRecordId != payload.giftRecordId
         self.payload = payload
         self.targetPeerId = peerId
 
         let ru = presentationData.strings.baseLanguageCode.hasPrefix("ru")
         let sender = authorName.isEmpty ? "FullGram" : authorName
+        let inlineGram = self.usesInlineGramCard
+        self.servicePillBlurView.isHidden = inlineGram
+        self.actionButton.isHidden = inlineGram
+        self.titleLabel.font = Font.semibold(inlineGram ? 24.0 : 15.5)
+        self.titleLabel.adjustsFontSizeToFitWidth = inlineGram
+        self.titleLabel.minimumScaleFactor = 0.65
+        if changedPayload && payload.kind == .ton && incoming && !isSelfChat {
+            FullGramEconomy.shared.refreshCloudIfNeeded(selfPeerId: context.account.peerId.toInt64(), maxAge: 10.0)
+        }
 
         let serviceText: String
         switch payload.kind {
@@ -2376,8 +2424,8 @@ private final class FullGramChatGiftCardView: UIView {
                 innerColor = UIColor(rgb: 0xE59A1A)
                 outerColor = UIColor(rgb: 0x7E4208)
             case .ton:
-                innerColor = UIColor(rgb: 0x2897FF)
-                outerColor = UIColor(rgb: 0x10448A)
+                innerColor = UIColor(rgb: inlineGram ? 0x239FFF : 0x2897FF)
+                outerColor = UIColor(rgb: inlineGram ? 0x0054E8 : 0x10448A)
             case .number, .username:
                 innerColor = UIColor(rgb: 0x3D4C6E)
                 outerColor = UIColor(rgb: 0x1A2236)
@@ -2421,9 +2469,13 @@ private final class FullGramChatGiftCardView: UIView {
             self.actionButton.setTitle(ru ? "Просмотреть" : "View", for: .normal)
         case .ton:
             let amt = String(format: "%.2f", payload.tonAmount ?? 0.0)
-            self.titleLabel.text = "\(amt) Gram"
-            self.subtitleLabel.text = ru ? "Визуальная карточка FullGram" : "FullGram visual card"
-            ribbonText = "VISUAL"
+                .replacingOccurrences(of: ".", with: presentationData.dateTimeFormat.decimalSeparator)
+            let received = incoming && !isSelfChat
+            self.titleLabel.text = inlineGram ? "\(received || isSelfChat ? "+" : "−")\(amt) Gram" : "\(amt) Gram"
+            self.subtitleLabel.text = inlineGram && received ? "\(sender) · FullGram" : "FullGram"
+            ribbonText = inlineGram
+                ? (received || isSelfChat ? (ru ? "Получено" : "Received") : (ru ? "Отправлено" : "Sent"))
+                : "VISUAL"
             self.actionButton.setTitle(ru ? "Открыть кошелёк" : "Open Wallet", for: .normal)
         case .number:
             self.titleLabel.text = payload.title
@@ -2555,6 +2607,14 @@ private final class FullGramChatGiftCardView: UIView {
         }
 
         self.updateMediaComponents(context: context, presentationData: presentationData)
+        let showGramIcon = inlineGram && self.gramIconView.image != nil
+        self.gramIconView.isHidden = !showGramIcon
+        self.gramHighlightView.isHidden = !showGramIcon
+        if inlineGram {
+            self.fallbackGlowView.isHidden = true
+            self.fallbackEmojiLabel.isHidden = showGramIcon
+        }
+        self.updateGramAnimation()
         self.setNeedsLayout()
     }
 
@@ -2720,9 +2780,10 @@ private final class FullGramChatGiftCardView: UIView {
         self.servicePillTintView.frame = self.servicePillBlurView.bounds
         self.servicePillLabel.frame = self.servicePillBlurView.bounds.insetBy(dx: 10.0, dy: 0.0)
 
-        let plaqueW: CGFloat = min(224.0, totalW)
-        let plaqueY: CGFloat = pillH + 9.0
-        let plaqueH: CGFloat = max(200.0, totalH - plaqueY)
+        let inlineGram = self.usesInlineGramCard
+        let plaqueW: CGFloat = min(inlineGram ? 248.0 : 224.0, totalW)
+        let plaqueY: CGFloat = inlineGram ? 0.0 : pillH + 9.0
+        let plaqueH: CGFloat = inlineGram ? totalH : max(200.0, totalH - plaqueY)
         self.plaqueView.frame = CGRect(
             x: floorToScreenPixels((totalW - plaqueW) * 0.5),
             y: plaqueY,
@@ -2755,6 +2816,9 @@ private final class FullGramChatGiftCardView: UIView {
         )
         self.fallbackGlowView.layer.cornerRadius = circleSide * 0.5
         self.fallbackEmojiLabel.frame = self.fallbackGlowView.frame
+        let gramIconSize: CGFloat = 66.0
+        self.gramIconView.frame = CGRect(x: (plaqueW - gramIconSize) * 0.5, y: 19.0, width: gramIconSize, height: gramIconSize)
+        self.gramHighlightView.frame = self.gramIconView.frame
 
         if let ribbonImage = self.ribbonImageView.image, !self.ribbonImageView.isHidden {
             let ribbonFrame = CGRect(
@@ -2771,10 +2835,10 @@ private final class FullGramChatGiftCardView: UIView {
             self.ribbonLabel.transform = CGAffineTransform(rotationAngle: .pi / 4.0)
         }
 
-        self.titleLabel.frame = CGRect(x: 14.0, y: 120.0, width: plaqueW - 28.0, height: 21.0)
+        self.titleLabel.frame = CGRect(x: 14.0, y: inlineGram ? 88.0 : 120.0, width: plaqueW - 28.0, height: inlineGram ? 30.0 : 21.0)
         let subSize = self.subtitleLabel.sizeThatFits(CGSize(width: plaqueW - 28.0, height: 36.0))
         let subH = min(36.0, max(17.0, ceil(subSize.height)))
-        self.subtitleLabel.frame = CGRect(x: 14.0, y: 143.0, width: plaqueW - 28.0, height: subH)
+        self.subtitleLabel.frame = CGRect(x: 14.0, y: inlineGram ? 122.0 : 143.0, width: plaqueW - 28.0, height: subH)
 
         let contentTopY = self.subtitleLabel.frame.maxY + 10.0
         if !self.commentPillView.isHidden {
@@ -2818,6 +2882,7 @@ private final class FullGramChatGiftCardView: UIView {
     }
 
     @objc private func buttonPressed() {
+        guard !self.usesInlineGramCard else { return }
         guard let payload = self.payload,
               let data = try? JSONEncoder().encode(payload) else {
             return

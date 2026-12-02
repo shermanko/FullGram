@@ -285,7 +285,7 @@ public struct FullGramChatGiftPayload: Codable, Equatable, Sendable {
 
     private static func isValidDecoded(_ payload: FullGramChatGiftPayload) -> Bool {
         if payload.starsPrice < 0 { return false }
-        if let ton = payload.tonAmount, (!ton.isFinite || ton < 0.0 || ton > 1_000_000_000.0) { return false }
+        if let ton = payload.tonAmount, (!ton.isFinite || ton < 0.0 || ton > (payload.kind == .ton ? FullGramEconomy.maxGramBalance : 1_000_000_000.0)) { return false }
         if let num = payload.number, num < 1 { return false }
         return true
     }
@@ -419,12 +419,14 @@ public final class FullGramEconomy: @unchecked Sendable {
     public struct DemoWallet: Codable, Sendable {
         public fileprivate(set) var gram: Double = 0
         public fileprivate(set) var stars: Int64 = 0
+        fileprivate var lastCloudGramCents: Int64? = nil
     }
 
-    private static let maxDemoGramCents: Int64 = 100_000_000_000
+    public static let maxGramBalance = 1_000_000_000_000.0
+    private static let maxDemoGramCents: Int64 = 100_000_000_000_000
 
     private static func demoGramCents(_ value: Double) -> Int64? {
-        guard value.isFinite, (0 ... 1_000_000_000).contains(value) else { return nil }
+        guard value.isFinite, (0 ... Self.maxGramBalance).contains(value) else { return nil }
         return Int64((value * 100).rounded())
     }
 
@@ -1194,6 +1196,11 @@ public final class FullGramEconomy: @unchecked Sendable {
     }
 
     public func refreshCloudIfNeeded(selfPeerId: Int64? = nil, maxAge: TimeInterval = 45.0) {
+        if let selfPeerId {
+            self.lock.lock()
+            self.lastSelfPeerId = selfPeerId
+            self.lock.unlock()
+        }
         let last = UserDefaults.standard.double(forKey: Self.lastEconomySyncKey)
         if Date().timeIntervalSince1970 - last < maxAge { return }
         self.refreshCloudNow(selfPeerId: selfPeerId)
@@ -1210,7 +1217,6 @@ public final class FullGramEconomy: @unchecked Sendable {
         if let selfPeerId {
             self.lastSelfPeerId = selfPeerId
         }
-        let effectiveSelfPeerId = selfPeerId ?? self.lastSelfPeerId
         if self.isRefreshingCloud {
             self.lock.unlock()
             completion?(false)
@@ -1243,16 +1249,16 @@ public final class FullGramEconomy: @unchecked Sendable {
             }
             self.lock.lock()
             self.cloudUsers = mapped
-            if let effectiveSelfPeerId {
+            if let effectiveSelfPeerId = self.lastSelfPeerId {
                 let norm = FullGramGrantedNFTStore.normalizedTelegramId(for: effectiveSelfPeerId)
                 if let me = mapped[norm] {
-                    var syncedGram: Double?
+                    let previousCloudGram = self.state.lastSyncedCloudGram
+                    let cloudGramCents = Self.demoGramCents(me.gramBalance)
                     var syncedStars: Int64?
                     if me.gramBalance >= 0,
                        self.state.lastSyncedCloudGram == nil || abs((self.state.lastSyncedCloudGram ?? 0) - me.gramBalance) > 0.001 {
                         if me.gramBalance > 0 || self.state.lastSyncedCloudGram != nil {
                             self.state.gramBalance = me.gramBalance
-                            syncedGram = me.gramBalance
                         }
                         self.state.lastSyncedCloudGram = me.gramBalance
                     }
@@ -1264,13 +1270,19 @@ public final class FullGramEconomy: @unchecked Sendable {
                         }
                         self.state.lastSyncedCloudStars = me.starsBalance
                     }
-                    if syncedGram != nil || syncedStars != nil || (me.gramBalance > 0 && self.demoWalletLocked(accountId: norm) == nil) {
-                        var demo = self.demoWalletLocked(accountId: norm) ?? DemoWallet(
-                            gram: Double(Self.demoGramCents(self.state.gramBalance) ?? 0) / 100,
-                            stars: max(0, self.state.starsBalance)
-                        )
-                        if let syncedGram, let cents = Self.demoGramCents(syncedGram) {
-                            demo.gram = Double(cents) / 100
+                    let existingDemo = self.demoWalletLocked(accountId: effectiveSelfPeerId)
+                    if existingDemo != nil || (cloudGramCents ?? 0) > 0 || (syncedStars ?? 0) > 0 {
+                        var demo = existingDemo ?? DemoWallet(stars: max(0, me.starsBalance))
+                        if let cents = cloudGramCents {
+                            // Preserve local spending when migrating a wallet that already synced this grant.
+                            let legacyCents = previousCloudGram.flatMap { amount in
+                                amount <= 1_000_000_000 ? Self.demoGramCents(amount) : nil
+                            }
+                            let previousCents = demo.lastCloudGramCents ?? legacyCents
+                            if existingDemo == nil || (cents > 0 && previousCents != cents) || (cents == 0 && (demo.lastCloudGramCents ?? 0) > 0) {
+                                demo.gram = Double(cents) / 100
+                            }
+                            demo.lastCloudGramCents = cents
                         }
                         if let syncedStars, syncedStars >= 0 {
                             demo.stars = syncedStars

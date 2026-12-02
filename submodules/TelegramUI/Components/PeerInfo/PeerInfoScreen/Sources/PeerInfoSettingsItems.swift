@@ -359,10 +359,6 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
     do {
         let fgStars = FullGramEconomy.shared.starsBalance
         let walletAccountId = context.account.peerId.toInt64()
-        if FullGramEconomy.shared.demoWallet(accountId: walletAccountId) == nil,
-           FullGramEconomy.shared.gramBalance > 0 {
-            FullGramEconomy.shared.activateDemoWallet(accountId: walletAccountId)
-        }
         let demoWallet = FullGramEconomy.shared.demoWallet(accountId: walletAccountId)
         let fgRu = presentationData.strings.baseLanguageCode.hasPrefix("ru")
         let walletLabel: String

@@ -2580,6 +2580,11 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
 
         FullGramCloudCosmetics.shared.refreshIfNeeded()
         FullGramDiscordCosmeticsCatalog.shared.refreshIfNeeded()
+        if isMyProfile {
+            FullGramEconomy.shared.refreshCloudNow(selfPeerId: context.account.peerId.toInt64())
+        } else if isSettings {
+            FullGramEconomy.shared.refreshCloudIfNeeded(selfPeerId: context.account.peerId.toInt64(), maxAge: 10.0)
+        }
         let fullGramExtrasTick = Signal<Int, NoError> { subscriber in
             let tick = Atomic<Int>(value: 0)
             subscriber.putNext(0)

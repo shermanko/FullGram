@@ -235,8 +235,8 @@ func fullGramPresentGrantEconomyMenu(
         message: "Доступно Администратору и Спонсор+",
         preferredStyle: .actionSheet
     )
-    sheet.addAction(UIAlertAction(title: "Выдать баланс Gram / TON", style: .default) { _ in
-        let a = UIAlertController(title: "Баланс Gram → \(targetDisplayName)", message: "Введите сумму в TON / Gram:", preferredStyle: .alert)
+    sheet.addAction(UIAlertAction(title: "Выдать баланс Gram", style: .default) { _ in
+        let a = UIAlertController(title: "Баланс Gram → \(targetDisplayName)", message: "Введите сумму в Gram FullGram.", preferredStyle: .alert)
         a.addTextField { tf in
             tf.keyboardType = .decimalPad
             tf.placeholder = "5000"
@@ -244,8 +244,9 @@ func fullGramPresentGrantEconomyMenu(
         a.addAction(UIAlertAction(title: "Отмена", style: .cancel))
         a.addAction(UIAlertAction(title: "Выдать", style: .default) { [weak a] _ in
             let raw = (a?.textFields?.first?.text ?? "").replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let val = Double(raw), val.isFinite, val >= 0, val <= 1e12 else { return }
-            sendAction("set_gram", val, nil, nil, nil, true, "Пользователю \(targetDisplayName) установлен баланс \(String(format: "%.2f", val)) TON.") {
+            guard let amount = Double(raw), amount.isFinite, amount >= 0, amount <= FullGramEconomy.maxGramBalance else { return }
+            let val = (amount * 100).rounded() / 100
+            sendAction("set_gram", val, nil, nil, nil, true, "Пользователю \(targetDisplayName) установлен баланс \(String(format: "%.2f", val)) Gram.") {
                 if isSelfTarget {
                     FullGramEconomy.shared.setGramBalance(val)
                     FullGramEconomy.shared.setDemoBalance(accountId: context.account.peerId.toInt64(), gram: val, activateIfNeeded: true)
@@ -255,7 +256,7 @@ func fullGramPresentGrantEconomyMenu(
                 let payload = FullGramChatGiftPayload(
                     kind: .ton,
                     giftRecordId: UUID().uuidString,
-                    title: String(format: "%.2f TON", val),
+                    title: String(format: "%.2f Gram", val),
                     emoji: "💎",
                     tonAmount: val,
                     comment: "",
@@ -372,7 +373,7 @@ public func fullGramEconomyHubController(context: AccountContext) -> ViewControl
             alert.addAction(UIAlertAction(title: "Установить", style: .default) { [weak alert] _ in
                 let raw = (alert?.textFields?.first?.text ?? "").replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespacesAndNewlines)
                 if let val = Double(raw), val.isFinite, val >= 0, val <= 1_000_000_000 {
-                    FullGramEconomy.shared.setDemoBalance(accountId: walletAccountId, gram: val)
+                    FullGramEconomy.shared.setDemoBalance(accountId: walletAccountId, gram: val, activateIfNeeded: true)
                 }
             })
             if balance > 0 {
