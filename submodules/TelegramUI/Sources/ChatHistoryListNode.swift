@@ -4208,8 +4208,8 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
            previous.id == transition.historyView.id,
            !previous.originalView.isLoading, previous.originalView.laterId == nil,
            transition.historyView.originalView.laterId == nil {
-            let previousIds = Set(previous.originalView.entries.map { $0.message.id })
-            let previousLastIndex = previous.originalView.entries.map { $0.message.index }.max()
+            let previousIds = Set(previous.originalView.entries.lazy.map { $0.message.id })
+            let previousLastIndex = previous.originalView.entries.lazy.map { $0.message.index }.max()
             for entry in transition.historyView.originalView.entries {
                 let message = entry.message
                 guard message.flags.contains(.Incoming), !previousIds.contains(message.id),
@@ -4241,19 +4241,19 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             }
             // Message countdowns are stored as Unix timestamps.
             let currentTimestamp = Int64(Date().timeIntervalSince1970)
-            var maybeRemovedInteractivelyMessageIds: [(UInt32, EngineMessage.Id)] = []
+            var maybeRemovedInteractivelyMessageIds: [(UInt32, EngineMessage.Id, Bool)] = []
             for entry in previousHistoryView.filteredEntries {
                 switch entry {
                 case let .MessageEntry(message, _, _, _, _, _):
                     if !existingStableIds.contains(message.stableId) {
+                        var isExpiredCandidate = false
                         if let autoremoveAttribute = message.autoremoveAttribute, let countdownBeginTime = autoremoveAttribute.countdownBeginTime {
                             let expiresAt = autoremoveExpiryTimestamp(countdownBeginTime: countdownBeginTime, timeout: autoremoveAttribute.timeout)
                             if Int64(expiresAt) >= currentTimestamp - 1 {
-                                expiredMessageStableIds.insert(message.stableId)
+                                isExpiredCandidate = true
                             }
-                        } else {
-                            maybeRemovedInteractivelyMessageIds.append((message.stableId, message.id))
                         }
+                        maybeRemovedInteractivelyMessageIds.append((message.stableId, message.id, isExpiredCandidate))
                     }
                 case let .MessageGroupEntry(_, messages, _):
                     var isRemoved = true
@@ -4264,15 +4264,15 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                         }
                     }
                     if isRemoved, let message = messages.first?.0 {
+                        var isExpiredCandidate = false
                         if let autoremoveAttribute = message.autoremoveAttribute, let countdownBeginTime = autoremoveAttribute.countdownBeginTime {
                             let expiresAt = autoremoveExpiryTimestamp(countdownBeginTime: countdownBeginTime, timeout: autoremoveAttribute.timeout)
                             if Int64(expiresAt) >= currentTimestamp - 1 {
-                                expiredMessageStableIds.insert(message.stableId)
+                                isExpiredCandidate = true
                             }
-                        } else {
-                            for (member, _, _, _, _) in messages {
-                                maybeRemovedInteractivelyMessageIds.append((member.stableId, member.id))
-                            }
+                        }
+                        for (member, _, _, _, _) in messages {
+                            maybeRemovedInteractivelyMessageIds.append((member.stableId, member.id, isExpiredCandidate && member.stableId == message.stableId))
                         }
                     }
                 default:
@@ -4280,26 +4280,14 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 }
             }
             
-            var testIds: [MessageId] = []
-            if !maybeRemovedInteractivelyMessageIds.isEmpty {
-                for (_, id) in maybeRemovedInteractivelyMessageIds {
-                    testIds.append(id)
-                }
-            }
-            for id in self.context.engine.messages.synchronouslyIsMessageDeletedInteractively(ids: testIds) {
-                inner: for (stableId, listId) in maybeRemovedInteractivelyMessageIds {
-                    if listId == id {
-                        interactiveDeleteStableIds.insert(stableId)
-                        break inner
-                    }
-                }
-            }
-            for id in self.ignoreMessageIds {
-                inner: for (stableId, listId) in maybeRemovedInteractivelyMessageIds {
-                    if listId == id {
-                        interactiveDeleteStableIds.insert(stableId)
-                        break inner
-                    }
+            let testIds = maybeRemovedInteractivelyMessageIds.map { $0.1 }
+            var deletedIds = Set(self.context.engine.messages.synchronouslyIsMessageDeletedInteractively(ids: testIds))
+            deletedIds.formUnion(self.ignoreMessageIds)
+            for (stableId, id, isExpiredCandidate) in maybeRemovedInteractivelyMessageIds {
+                if deletedIds.contains(id) {
+                    interactiveDeleteStableIds.insert(stableId)
+                } else if isExpiredCandidate {
+                    expiredMessageStableIds.insert(stableId)
                 }
             }
         }
@@ -4313,6 +4301,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             let hostView = UIView(frame: self.bounds)
             hostView.isUserInteractionEnabled = false
             hostView.clipsToBounds = true
+            hostView.layer.zPosition = 10.0
             if self.rotated {
                 hostView.transform = CGAffineTransform(rotationAngle: .pi)
             }
@@ -4342,10 +4331,11 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             if snapshots.isEmpty {
                 hostView.removeFromSuperview()
             } else {
+                let bottomInset = self.rotated ? self.insets.top : self.insets.bottom
                 MainActor.assumeIsolated {
-                    FullGramPaperTrashAnimator.animateDelete(snapshots: snapshots, in: hostView, styleRaw: deleteStyle.rawValue, speed: effectSettings.deleteAnimationSpeed, strength: effectSettings.deleteAnimationStrength)
+                    FullGramPaperTrashAnimator.animateDelete(snapshots: snapshots, in: hostView, styleRaw: deleteStyle.rawValue, speed: effectSettings.deleteAnimationSpeed, strength: effectSettings.deleteAnimationStrength, bottomInset: bottomInset)
                 }
-                Queue.mainQueue().after(1.6) { [weak hostView] in
+                Queue.mainQueue().after(2.2) { [weak hostView] in
                     hostView?.removeFromSuperview()
                 }
             }

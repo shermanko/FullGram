@@ -575,18 +575,19 @@ public enum FullGramNicknameStyle {
 public enum FullGramPaperTrashAnimator {
     @MainActor private static let ashContext = CIContext(options: [.cacheIntermediates: false])
     @MainActor
-    public static func animateDelete(snapshots: [(view: UIView, frameInHost: CGRect)], in hostView: UIView, styleRaw: Int = 1, speed: Int = 1, strength: Int = 1) {
+    public static func animateDelete(snapshots: [(view: UIView, frameInHost: CGRect)], in hostView: UIView, styleRaw: Int = 1, speed: Int = 1, strength: Int = 1, bottomInset: CGFloat = 0.0) {
         guard !snapshots.isEmpty, styleRaw != 0 else { return }
 
         let timing = [1.35, 1.0, 0.72][min(2, max(0, speed))]
         let intensity: CGFloat = [0.70, 1.0, 1.35][min(2, max(0, strength))]
+        let effectiveBottomInset = max(hostView.safeAreaInsets.bottom, bottomInset)
 
         if styleRaw == 2 {
             self.animateFragments(snapshots: snapshots, in: hostView, explosive: false, timing: timing, intensity: intensity)
             return
         }
         if styleRaw == 3 {
-            self.animateBlackHole(snapshots: snapshots, in: hostView, timing: timing, intensity: intensity)
+            self.animateBlackHole(snapshots: snapshots, in: hostView, timing: timing, intensity: intensity, bottomInset: effectiveBottomInset)
             return
         }
         if styleRaw == 4 {
@@ -596,7 +597,8 @@ public enum FullGramPaperTrashAnimator {
 
         let binSize = CGSize(width: 76.0, height: 86.0)
         let bin = FullGramTrashBinView(frame: CGRect(origin: .zero, size: binSize))
-        bin.center = CGPoint(x: hostView.bounds.midX, y: hostView.bounds.maxY - hostView.safeAreaInsets.bottom - 70.0)
+        let binY = max(binSize.height * 0.5 + 16.0, hostView.bounds.maxY - effectiveBottomInset - 56.0)
+        bin.center = CGPoint(x: hostView.bounds.midX, y: binY)
         bin.isUserInteractionEnabled = false
         bin.alpha = 0.0
         bin.transform = CGAffineTransform(translationX: 0.0, y: 20.0)
@@ -735,13 +737,14 @@ public enum FullGramPaperTrashAnimator {
     }
 
     @MainActor
-    private static func animateBlackHole(snapshots: [(view: UIView, frameInHost: CGRect)], in hostView: UIView, timing: Double, intensity: CGFloat) {
+    private static func animateBlackHole(snapshots: [(view: UIView, frameInHost: CGRect)], in hostView: UIView, timing: Double, intensity: CGFloat, bottomInset: CGFloat) {
         guard let first = snapshots.first else { return }
         let frame = first.frameInHost
         let bounds = hostView.bounds
         let offset: CGFloat = frame.midX < bounds.midX ? 64.0 : -64.0
+        let maxY = max(bounds.minY + 55.0, bounds.maxY - bottomInset - 55.0)
         let center = CGPoint(x: min(bounds.maxX - 44.0, max(bounds.minX + 44.0, frame.midX + offset)),
-                             y: min(bounds.maxY - 55.0, max(bounds.minY + 55.0, frame.midY + 22.0)))
+                             y: min(maxY, max(bounds.minY + 55.0, frame.midY + 22.0)))
         let vortex = UIView(frame: CGRect(x: 0.0, y: 0.0, width: 84.0 * intensity, height: 84.0 * intensity))
         vortex.center = center
         vortex.alpha = 0.0
