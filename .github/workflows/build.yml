@@ -502,5 +502,5 @@ jobs:
 
           gh release create "$TAG" "${FILES[@]}" \
             --prerelease \
-            --title "FullGram v1.7.0 Beta Test (${APP_VERSION} • ${BUILD_NUMBER})" \
-            --notes "FullGram v1.7.0 Beta Test (${APP_VERSION} • ${BUILD_NUMBER}) from commit ${GITHUB_SHA}: closed beta invite links, fixed FullGram avatar frames (indexed APNG + Cloudflare edge proxy + AvatarComponent support), Swift 6 concurrency & economy cloud-sync fixes, and build optimizations."
+            --title "FullGram v1.7.1 (${APP_VERSION} • ${BUILD_NUMBER})" \
+            --notes "FullGram v1.7.1 (${APP_VERSION} • ${BUILD_NUMBER}) from commit ${GITHUB_SHA}: streamer privacy and message deletion effects."

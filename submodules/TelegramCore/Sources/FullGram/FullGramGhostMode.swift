@@ -2101,7 +2101,6 @@ public final class FullGramExtras: @unchecked Sendable {
         static let shared = ScreenCaptureMonitor()
         private let lock = NSLock()
         private var captured: Bool = false
-        private var screenshotActiveUntil: CFAbsoluteTime = 0.0
         private var observers: [NSObjectProtocol] = []
 
         private init() {
@@ -2116,15 +2115,12 @@ public final class FullGramExtras: @unchecked Sendable {
                     self?.refreshCapturedState()
                 }
             }
-            let c2 = nc.addObserver(forName: UIApplication.userDidTakeScreenshotNotification, object: nil, queue: .main) { [weak self] _ in
-                self?.triggerScreenshotGrace()
-            }
             let c3 = nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor [weak self] in
                     self?.refreshCapturedState()
                 }
             }
-            self.observers = [c1, c2, c3]
+            self.observers = [c1, c3]
             Task { @MainActor [weak self] in
                 self?.refreshCapturedState()
             }
@@ -2148,28 +2144,9 @@ public final class FullGramExtras: @unchecked Sendable {
             }
         }
 
-        private func triggerScreenshotGrace() {
-            let until = CFAbsoluteTimeGetCurrent() + 10.0
-            self.lock.lock()
-            self.screenshotActiveUntil = until
-            self.lock.unlock()
-            NotificationCenter.default.post(name: FullGramExtras.didChangeNotification, object: "screenCapture")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 10.2) { [weak self] in
-                guard let self = self else { return }
-                let now = CFAbsoluteTimeGetCurrent()
-                self.lock.lock()
-                let expired = now >= self.screenshotActiveUntil
-                self.lock.unlock()
-                if expired {
-                    NotificationCenter.default.post(name: FullGramExtras.didChangeNotification, object: "screenCapture")
-                }
-            }
-        }
-
         var isActive: Bool {
-            let now = CFAbsoluteTimeGetCurrent()
             self.lock.lock()
-            let active = self.captured || now < self.screenshotActiveUntil
+            let active = self.captured
             self.lock.unlock()
             return active
         }
@@ -2181,17 +2158,14 @@ public final class FullGramExtras: @unchecked Sendable {
     }
 
     public var shouldHidePhoneNumberNow: Bool {
-        guard self.isScreenCaptureActive else { return false }
-        return self.hidePhoneNumber || self.privateMode
+        return self.privateMode || (self.hidePhoneNumber && self.isScreenCaptureActive)
     }
 
     public var shouldHidePreviewsNow: Bool {
-        guard self.isScreenCaptureActive else { return false }
         return self.privateMode && self.privateModeHidePreviews
     }
 
     public var shouldHideUsernameNow: Bool {
-        guard self.isScreenCaptureActive else { return false }
         return self.privateMode && self.privateModeHideUsername
     }
 

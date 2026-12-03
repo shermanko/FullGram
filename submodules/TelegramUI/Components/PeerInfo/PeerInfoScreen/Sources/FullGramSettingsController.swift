@@ -1011,13 +1011,13 @@ private func fullGramPrivateModeController(context: AccountContext) -> ViewContr
     |> map { presentationData, _ -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let extras = FullGramExtras.shared
         let entries: [FullGramPrivateModeEntry] = [
-            .header("ЗАЩИТА ПРИ ЗАПИСИ И ДЕМОНСТРАЦИИ ЭКРАНА"),
+            .header("ЗАЩИТА ЛИЧНЫХ ДАННЫХ"),
             .master(extras.privateMode),
-            .optionsHeader("ЧТО СКРЫВАТЬ ВО ВРЕМЯ ЗАХВАТА ЭКРАНА"),
+            .optionsHeader("ЧТО СКРЫВАТЬ В РЕЖИМЕ СТРИМЕРА"),
             .hidePreviews(extras.privateModeHidePreviews),
             .hideUsername(extras.privateModeHideUsername),
             .hidePhone(extras.hidePhoneNumber),
-            .footer("При записи или демонстрации экрана приватный режим скрывает номер телефона и выбранные данные. Номер можно скрывать отдельно, если приватный режим выключен. Обнаружение скриншота не скрывает данные на уже сохранённом снимке.")
+            .footer("Пока режим стримера включён, FullGram скрывает номер телефона и выбранные данные прямо в интерфейсе. Отдельная настройка номера действует при записи или демонстрации экрана, когда режим стримера выключен.")
         ]
 
         let data = ItemListPresentationData(presentationData)

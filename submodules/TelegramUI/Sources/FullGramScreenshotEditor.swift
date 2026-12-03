@@ -346,7 +346,8 @@ enum FullGramScreenshotPrompt {
             queue: .main
         ) { [weak controller] _ in
             MainActor.assumeIsolated {
-                guard let controller,
+                guard !FullGramExtras.shared.privateMode,
+                      let controller,
                       controller.viewIfLoaded?.window != nil,
                       controller.presentedViewController == nil,
                       let hostView = controller.view,

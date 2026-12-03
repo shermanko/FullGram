@@ -642,19 +642,19 @@ extension ChatControllerImpl {
                                 }
                                 f(.default)
                             } else {
-                                f(.dismissWithoutContent)
-                                commit()
+                                if let c {
+                                    c.dismiss(completion: commit)
+                                } else {
+                                    f(.default)
+                                    commit()
+                                }
                             }
                         } else {
-                            if "".isEmpty {
-                                f(.dismissWithoutContent)
-                                commit()
+                            if let c {
+                                c.dismiss(completion: commit)
                             } else {
-                                c?.dismiss(completion: {
-                                    DispatchQueue.main.asyncAfter(deadline: DispatchTime.now() + 0.1, execute: {
-                                        commit()
-                                    })
-                                })
+                                f(.default)
+                                commit()
                             }
                         }
                     }
@@ -702,15 +702,11 @@ extension ChatControllerImpl {
                             strongSelf.beginDeleteMessagesWithUndo(messageIds: messageIds, type: unsendPersonalMessages ? .forEveryone : .forLocalPeer)
                         }
                         
-                        if "".isEmpty {
-                            f(.dismissWithoutContent)
-                            commit()
+                        if let c {
+                            c.dismiss(completion: commit)
                         } else {
-                            c?.dismiss(completion: {
-                                DispatchQueue.main.asyncAfter(deadline: DispatchTime.now() + 0.1, execute: {
-                                    commit()
-                                })
-                            })
+                            f(.default)
+                            commit()
                         }
                     }
                 })))

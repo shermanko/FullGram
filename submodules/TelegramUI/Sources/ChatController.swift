@@ -8047,7 +8047,6 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     override public func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         self.fullGramApplyChatLock()
-        FullGramScreenshotPrompt.attach(to: self)
         self.chatDisplayNode.textInputPanelNode?.fullGramTranscribeRecording = { [weak self] in
             self?.fullGramTranscribeActiveAudioRecording()
         }

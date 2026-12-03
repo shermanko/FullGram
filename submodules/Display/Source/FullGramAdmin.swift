@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 public enum FullGramVersion {
-    public static let shortVersion = "1.7.0"
+    public static let shortVersion = "1.7.1"
     public static let isBeta = false
 
     public static func displayString(russian: Bool) -> String {
