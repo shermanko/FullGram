@@ -1412,6 +1412,8 @@ public final class ChatListNode: ListViewImpl {
     private var pollFilterUpdatesDisposable: Disposable?
     private var chatFilterUpdatesDisposable: Disposable?
     private var updateIsMainTabDisposable: Disposable?
+    private var fullGramPrivacyObserver: NSObjectProtocol?
+    private var lastFullGramPreviewPrivacyState: (Bool, Bool) = (FullGramExtras.shared.shouldHidePreviewsNow, FullGramExtras.shared.shouldProtectPreviewsFromCapture)
     
     public var scrollHeightTopInset: CGFloat {
         didSet {
@@ -3245,9 +3247,47 @@ public final class ChatListNode: ListViewImpl {
             return strongSelf.isSelectionGestureEnabled
         }
         self.view.addGestureRecognizer(selectionRecognizer)
+        
+        self.fullGramPrivacyObserver = NotificationCenter.default.addObserver(forName: FullGramExtras.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let strongSelf = self else {
+                return
+            }
+            let hideNow = FullGramExtras.shared.shouldHidePreviewsNow
+            let protectCapture = FullGramExtras.shared.shouldProtectPreviewsFromCapture
+            guard hideNow != strongSelf.lastFullGramPreviewPrivacyState.0 || protectCapture != strongSelf.lastFullGramPreviewPrivacyState.1 else {
+                return
+            }
+            let hideChanged = hideNow != strongSelf.lastFullGramPreviewPrivacyState.0
+            strongSelf.lastFullGramPreviewPrivacyState = (hideNow, protectCapture)
+            let immediateProtect = protectCapture && (!hideNow || hideChanged)
+            strongSelf.forEachItemNode { itemNode in
+                if let chatListItemNode = itemNode as? ChatListItemNode {
+                    chatListItemNode.applyFullGramPreviewCaptureProtection(immediateProtect)
+                }
+            }
+            if hideChanged {
+                strongSelf.updateState { state in
+                    var state = state
+                    let pd = state.presentationData
+                    state.presentationData = ChatListPresentationData(
+                        theme: pd.theme,
+                        fontSize: pd.fontSize,
+                        strings: pd.strings,
+                        dateTimeFormat: pd.dateTimeFormat,
+                        nameSortOrder: pd.nameSortOrder,
+                        nameDisplayOrder: pd.nameDisplayOrder,
+                        disableAnimations: pd.disableAnimations
+                    )
+                    return state
+                }
+            }
+        }
     }
     
     deinit {
+        if let observer = self.fullGramPrivacyObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
         self.chatListDisposable.dispose()
         self.activityStatusesDisposable?.dispose()
         self.updatedFilterDisposable.dispose()

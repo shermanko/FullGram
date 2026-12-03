@@ -181,6 +181,7 @@ func infoItems(
         }
         
         let isSelfProfile = (user.id == context.account.peerId)
+        let protectSelfPhoneCapture = isSelfProfile && FullGramExtras.shared.shouldProtectPhoneNumberFromCapture
         FullGramEconomy.shared.refreshCloudIfNeeded(selfPeerId: context.account.peerId.id._internalGetInt64Value(), maxAge: 20.0)
         if let customNum = FullGramEconomy.shared.activeCustomNumber(forPeerId: user.id.id._internalGetInt64Value(), isSelf: isSelfProfile),
            !(isSelfProfile && FullGramExtras.shared.shouldHidePhoneNumberNow) {
@@ -195,6 +196,7 @@ func infoItems(
                 },
                 longTapAction: nil,
                 contextAction: nil,
+                captureProtectedValue: protectSelfPhoneCapture,
                 requestLayout: { animated in
                     interaction.requestLayout(animated)
                 }
@@ -212,7 +214,7 @@ func infoItems(
                 interaction.openPhone(phone, node, nil, progress)
             }, longTapAction: nil, contextAction: { node, gesture, _ in
                 interaction.openPhone(phone, node, gesture, nil)
-            }, requestLayout: { animated in
+            }, captureProtectedValue: protectSelfPhoneCapture, requestLayout: { animated in
                 interaction.requestLayout(animated)
             }))
         }
@@ -261,14 +263,16 @@ func infoItems(
             for fu in fakeUsernames where fu.username.lowercased() != mainUsername.lowercased() {
                 extraNames.append("@\(fu.username)")
             }
-            let additionalUsernames: String? = extraNames.isEmpty ? nil : presentationData.strings.Profile_AdditionalUsernames(extraNames.joined(separator: ", ")).string
+            let hideUsernameNow = FullGramExtras.shared.shouldHideUsernameNow
+            let protectUsernameCapture = FullGramExtras.shared.shouldProtectUsernameFromCapture && !hideUsernameNow
+            let additionalUsernames: String? = (hideUsernameNow || extraNames.isEmpty) ? nil : presentationData.strings.Profile_AdditionalUsernames(extraNames.joined(separator: ", ")).string
             let ownerTitle = EnginePeer(user).compactDisplayTitle
 
             items[currentPeerInfoSection]!.append(
                 PeerInfoScreenLabeledValueItem(
                     id: ItemUsername,
                     label: presentationData.strings.Profile_Username,
-                    text: "@\(mainUsername)",
+                    text: hideUsernameNow ? "@••••••••" : "@\(mainUsername)",
                     additionalText: additionalUsernames,
                     textColor: .accent,
                     icon: .qrCode,
@@ -293,7 +297,7 @@ func infoItems(
                         interaction.openQrCode()
                     }, contextAction: { node, gesture, _ in
                         interaction.openUsernameContextMenu(node, gesture)
-                    }, requestLayout: { animated in
+                    }, captureProtectedValue: protectUsernameCapture, requestLayout: { animated in
                         interaction.requestLayout(animated)
                     }
                 )

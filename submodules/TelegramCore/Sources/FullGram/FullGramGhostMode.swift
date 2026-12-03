@@ -1287,6 +1287,10 @@ public final class FullGramExtras: @unchecked Sendable {
     private var intCache: [String: Int] = [:]
     private var stringCache: [String: String] = [:]
 
+    private init() {
+        _ = ScreenCaptureMonitor.shared
+    }
+
     private func bool(_ key: String, default fallback: Bool = false) -> Bool {
         self.cacheLock.lock()
         if let cached = self.boolCache[key] {
@@ -2103,26 +2107,33 @@ public final class FullGramExtras: @unchecked Sendable {
         private var captured: Bool = false
         private var observers: [NSObjectProtocol] = []
 
+        @MainActor
+        private static func queryCapturedState() -> Bool {
+            return UIScreen.screens.contains(where: { $0.isCaptured })
+        }
+
         private init() {
             if Thread.isMainThread {
                 self.captured = MainActor.assumeIsolated {
-                    UIScreen.screens.contains { $0.isCaptured }
+                    Self.queryCapturedState()
                 }
             }
             let nc = NotificationCenter.default
             let c1 = nc.addObserver(forName: UIScreen.capturedDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in
+                MainActor.assumeIsolated {
                     self?.refreshCapturedState()
                 }
             }
             let c3 = nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in
+                MainActor.assumeIsolated {
                     self?.refreshCapturedState()
                 }
             }
             self.observers = [c1, c3]
-            Task { @MainActor [weak self] in
-                self?.refreshCapturedState()
+            if !Thread.isMainThread {
+                Task { @MainActor [weak self] in
+                    self?.refreshCapturedState()
+                }
             }
         }
 
@@ -2134,7 +2145,7 @@ public final class FullGramExtras: @unchecked Sendable {
 
         @MainActor
         private func refreshCapturedState() {
-            let nowCaptured = UIScreen.screens.contains { $0.isCaptured }
+            let nowCaptured = Self.queryCapturedState()
             self.lock.lock()
             let changed = self.captured != nowCaptured
             self.captured = nowCaptured
@@ -2157,15 +2168,36 @@ public final class FullGramExtras: @unchecked Sendable {
         return ScreenCaptureMonitor.shared.isActive
     }
 
+    /// CoreAnimation capture-layer protection: keeps content visible on the user's own screen
+    /// while stripping it from screenshots, screen recordings, and screen sharing.
+    public var shouldProtectPhoneNumberFromCapture: Bool {
+        guard FullGramFeatureFlags.isEnabled(.screenCapturePrivacy) else { return false }
+        return self.privateMode || self.hidePhoneNumber
+    }
+
+    public var shouldProtectPreviewsFromCapture: Bool {
+        guard FullGramFeatureFlags.isEnabled(.screenCapturePrivacy) else { return false }
+        return self.privateMode && self.privateModeHidePreviews
+    }
+
+    public var shouldProtectUsernameFromCapture: Bool {
+        guard FullGramFeatureFlags.isEnabled(.screenCapturePrivacy) else { return false }
+        return self.privateMode && self.privateModeHideUsername
+    }
+
+    /// Active text/UI masking ONLY while screen recording or screen sharing is in progress (`UIScreen.isCaptured`).
     public var shouldHidePhoneNumberNow: Bool {
-        return self.privateMode || (self.hidePhoneNumber && self.isScreenCaptureActive)
+        guard self.isScreenCaptureActive else { return false }
+        return self.privateMode || self.hidePhoneNumber
     }
 
     public var shouldHidePreviewsNow: Bool {
+        guard self.isScreenCaptureActive else { return false }
         return self.privateMode && self.privateModeHidePreviews
     }
 
     public var shouldHideUsernameNow: Bool {
+        guard self.isScreenCaptureActive else { return false }
         return self.privateMode && self.privateModeHideUsername
     }
 

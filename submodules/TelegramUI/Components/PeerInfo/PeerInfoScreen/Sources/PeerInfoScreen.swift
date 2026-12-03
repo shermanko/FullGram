@@ -1604,6 +1604,33 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             controller.push(screen)
         }
         
+        self.headerNode.openFullGramWallet = { [weak self] in
+            guard let self, let controller = self.controller, let peer = self.data?.peer else { return }
+            let accountId = self.context.account.peerId.toInt64()
+            let gram = FullGramEconomy.shared.demoWallet(accountId: accountId)?.gram ?? FullGramEconomy.shared.gramBalance
+            let nanoBalance = Int64(max(0.0, (gram * 1_000_000_000.0).rounded()))
+            let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+            var seed = UInt64(bitPattern: accountId) ^ 0x5F3759DF4A6B1C2E
+            var addrChars: [Character] = ["U", "Q"]
+            addrChars.reserveCapacity(48)
+            for _ in 0 ..< 46 {
+                seed = seed &* 6364136223846793005 &+ 1442695040888963407
+                addrChars.append(alphabet[Int((seed >> 33) % UInt64(alphabet.count))])
+            }
+            let card = WalletCard(address: String(addrChars), balance: nanoBalance, stickers: [], backgroundNft: nil)
+            let screen = PeerWalletScreen(
+                context: self.context,
+                updatedPresentationData: controller.updatedPresentationData,
+                peer: peer,
+                card: card,
+                sourceView: self.headerNode.fullGramWalletBalance?.view,
+                isStaticCard: true,
+                showActionButton: false,
+                sendMoney: { _ in }
+            )
+            controller.push(screen)
+        }
+        
         self.headerNode.cancelUpload = { [weak self] in
             guard let strongSelf = self else {
                 return

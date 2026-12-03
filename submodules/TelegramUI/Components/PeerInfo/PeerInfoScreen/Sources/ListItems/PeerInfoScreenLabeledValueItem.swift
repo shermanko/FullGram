@@ -81,6 +81,7 @@ final class PeerInfoScreenLabeledValueItem: PeerInfoScreenItem {
     let iconAction: (() -> Void)?
     let button: Button?
     let contextAction: ((ASDisplayNode, ContextGesture?, CGPoint?) -> Void)?
+    let captureProtectedValue: Bool
     let requestLayout: (Bool) -> Void
     
     init(
@@ -102,6 +103,7 @@ final class PeerInfoScreenLabeledValueItem: PeerInfoScreenItem {
         iconAction: (() -> Void)? = nil,
         button: Button? = nil,
         contextAction: ((ASDisplayNode, ContextGesture?, CGPoint?) -> Void)? = nil,
+        captureProtectedValue: Bool = false,
         requestLayout: @escaping (Bool) -> Void
     ) {
         self.id = id
@@ -122,6 +124,7 @@ final class PeerInfoScreenLabeledValueItem: PeerInfoScreenItem {
         self.iconAction = iconAction
         self.button = button
         self.contextAction = contextAction
+        self.captureProtectedValue = captureProtectedValue
         self.requestLayout = requestLayout
     }
     
@@ -783,6 +786,8 @@ private final class PeerInfoScreenLabeledValueItemNode: PeerInfoScreenItemNode {
             textTransition = .immediate
         }
         textTransition.updateFrame(node: self.textNode, frame: textFrame)
+        setLayerCaptureProtected(self.textNode.layer, item.captureProtectedValue)
+        setLayerCaptureProtected(self.additionalTextNode.layer, item.captureProtectedValue)
         
         if item.handleSpoilers {
             let spoilerTextNode: ImmediateTextNodeWithEntities

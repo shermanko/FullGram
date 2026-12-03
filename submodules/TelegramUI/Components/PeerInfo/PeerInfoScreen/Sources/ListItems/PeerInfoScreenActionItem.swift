@@ -25,15 +25,17 @@ final class PeerInfoScreenActionItem: PeerInfoScreenItem {
     let icon: UIImage?
     let iconSignal: Signal<UIImage?, NoError>?
     let alignment: PeerInfoScreenActionAligmnent
+    let captureProtected: Bool
     let action: (() -> Void)?
     
-    init(id: AnyHashable, text: String, color: PeerInfoScreenActionColor = .accent, icon: UIImage? = nil, iconSignal: Signal<UIImage?, NoError>? = nil, alignment: PeerInfoScreenActionAligmnent = .natural, action: (() -> Void)?) {
+    init(id: AnyHashable, text: String, color: PeerInfoScreenActionColor = .accent, icon: UIImage? = nil, iconSignal: Signal<UIImage?, NoError>? = nil, alignment: PeerInfoScreenActionAligmnent = .natural, captureProtected: Bool = false, action: (() -> Void)?) {
         self.id = id
         self.text = text
         self.color = color
         self.icon = icon
         self.iconSignal = iconSignal
         self.alignment = alignment
+        self.captureProtected = captureProtected
         self.action = action
     }
     
@@ -162,6 +164,7 @@ private final class PeerInfoScreenActionItemNode: PeerInfoScreenItemNode {
         } else {
             transition.updateFrame(node: self.textNode, frame: textFrame)
         }
+        setLayerCaptureProtected(self.textNode.layer, item.captureProtected)
         
         let hasCorners = hasCorners && (topItem == nil || bottomItem == nil)
         let hasTopCorners = hasCorners && topItem == nil

@@ -35,17 +35,21 @@ private final class PeerWalletOverlayComponent: Component {
     let context: AccountContext
     let peer: EnginePeer
     let card: WalletCard?
+    let isStaticCard: Bool
+    let showActionButton: Bool
     let sendMoney: (PeerWalletScreen) -> Void
 
-    init(context: AccountContext, peer: EnginePeer, card: WalletCard?, sendMoney: @escaping (PeerWalletScreen) -> Void) {
+    init(context: AccountContext, peer: EnginePeer, card: WalletCard?, isStaticCard: Bool = false, showActionButton: Bool = true, sendMoney: @escaping (PeerWalletScreen) -> Void) {
         self.context = context
         self.peer = peer
         self.card = card
+        self.isStaticCard = isStaticCard
+        self.showActionButton = showActionButton
         self.sendMoney = sendMoney
     }
 
     static func ==(lhs: PeerWalletOverlayComponent, rhs: PeerWalletOverlayComponent) -> Bool {
-        return lhs.context === rhs.context && lhs.peer == rhs.peer && lhs.card == rhs.card
+        return lhs.context === rhs.context && lhs.peer == rhs.peer && lhs.card == rhs.card && lhs.isStaticCard == rhs.isStaticCard && lhs.showActionButton == rhs.showActionButton
     }
 
     final class State: ComponentState {
@@ -60,7 +64,7 @@ private final class PeerWalletOverlayComponent: Component {
         var hasOwnWallet: Bool
         private let disposables = DisposableSet()
 
-        init(context: AccountContext, peer: EnginePeer, card: WalletCard?) {
+        init(context: AccountContext, peer: EnginePeer, card: WalletCard?, isStaticCard: Bool) {
             self.peer = peer
             self.card = nil
             self.hasOwnWallet = context.walletContext?.stateValue.walletAddress != nil
@@ -76,7 +80,7 @@ private final class PeerWalletOverlayComponent: Component {
                 if let peer {
                     self.peer = peer
                 }
-                if let cachedData = cachedData as? CachedUserData {
+                if !isStaticCard, let cachedData = cachedData as? CachedUserData {
                     self.updateCard(cachedData.walletCard, context: context)
                 }
                 self.updated(transition: .immediate)
@@ -125,7 +129,7 @@ private final class PeerWalletOverlayComponent: Component {
     }
 
     func makeState() -> State {
-        return State(context: self.context, peer: self.peer, card: self.card)
+        return State(context: self.context, peer: self.peer, card: self.card, isStaticCard: self.isStaticCard)
     }
 
     final class View: UIView, UIGestureRecognizerDelegate {
@@ -655,43 +659,48 @@ private final class PeerWalletOverlayComponent: Component {
                 cardView.giftStyleUpdated = nil
             }
 
-            let isOwnWallet = component.peer.id == component.context.account.peerId
-            let showsWalletInfo = !isOwnWallet && !state.hasOwnWallet
-            let buttonSize = self.sendButton.update(
-                transition: transition,
-                component: AnyComponent(ButtonComponent(
-                    background: ButtonComponent.Background(
-                        style: .glass,
-                        color: buttonColor,
-                        foreground: buttonForegroundColor,
-                        pressedColor: buttonColor.withMultipliedAlpha(0.9),
-                        cornerRadius: 26.0
-                    ),
-                    content: AnyComponentWithIdentity(id: "send", component: AnyComponent(Text(
-                        text: isOwnWallet ? environment.strings.Wallet_Transaction_OpenWallet : (showsWalletInfo ? environment.strings.Wallet_HowDoesItWork : environment.strings.Wallet_SendMoney),
-                        font: Font.semibold(17.0),
-                        color: buttonForegroundColor
-                    ))),
-                    isEnabled: isOwnWallet || showsWalletInfo || (component.context.walletContext != nil && state.card != nil),
-                    action: {
-                        guard let controller = controller() as? PeerWalletScreen else { return }
-                        if showsWalletInfo {
-                            controller.push(component.context.sharedContext.makeWalletInfoScreen(context: component.context, mode: .wallet, completion: nil))
-                        } else {
-                            component.sendMoney(controller)
+            if component.showActionButton {
+                let isOwnWallet = component.peer.id == component.context.account.peerId
+                let showsWalletInfo = !isOwnWallet && !state.hasOwnWallet
+                let buttonSize = self.sendButton.update(
+                    transition: transition,
+                    component: AnyComponent(ButtonComponent(
+                        background: ButtonComponent.Background(
+                            style: .glass,
+                            color: buttonColor,
+                            foreground: buttonForegroundColor,
+                            pressedColor: buttonColor.withMultipliedAlpha(0.9),
+                            cornerRadius: 26.0
+                        ),
+                        content: AnyComponentWithIdentity(id: "send", component: AnyComponent(Text(
+                            text: isOwnWallet ? environment.strings.Wallet_Transaction_OpenWallet : (showsWalletInfo ? environment.strings.Wallet_HowDoesItWork : environment.strings.Wallet_SendMoney),
+                            font: Font.semibold(17.0),
+                            color: buttonForegroundColor
+                        ))),
+                        isEnabled: isOwnWallet || showsWalletInfo || (component.context.walletContext != nil && state.card != nil),
+                        action: {
+                            guard let controller = controller() as? PeerWalletScreen else { return }
+                            if showsWalletInfo {
+                                controller.push(component.context.sharedContext.makeWalletInfoScreen(context: component.context, mode: .wallet, completion: nil))
+                            } else {
+                                component.sendMoney(controller)
+                            }
                         }
+                    )),
+                    environment: {},
+                    containerSize: CGSize(width: max(1.0, min(430.0, contentWidth - 60.0)), height: 52.0)
+                )
+                if let buttonView = self.sendButton.view {
+                    if buttonView.superview == nil {
+                        self.addSubview(buttonView)
                     }
-                )),
-                environment: {},
-                containerSize: CGSize(width: max(1.0, min(430.0, contentWidth - 60.0)), height: 52.0)
-            )
-            if let buttonView = self.sendButton.view {
-                if buttonView.superview == nil {
-                    self.addSubview(buttonView)
+                    // A small centred control under band-centred content: it keeps the card's band and axis.
+                    self.buttonFrame = CGRect(x: floor(centerX - buttonSize.width * 0.5), y: buttonTop, width: buttonSize.width, height: buttonSize.height)
+                    transition.setFrame(view: buttonView, frame: self.buttonFrame)
                 }
-                // A small centred control under band-centred content: it keeps the card's band and axis.
-                self.buttonFrame = CGRect(x: floor(centerX - buttonSize.width * 0.5), y: buttonTop, width: buttonSize.width, height: buttonSize.height)
-                transition.setFrame(view: buttonView, frame: self.buttonFrame)
+            } else {
+                self.sendButton.view?.removeFromSuperview()
+                self.buttonFrame = .zero
             }
             self.animationSize = availableSize
             self.applyProgress()
@@ -714,11 +723,11 @@ public final class PeerWalletScreen: ViewControllerComponentContainer {
     private var didAnimateIn = false
     private var transitionSource: PeerWalletTransitionSource?
 
-    public init(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)? = nil, peer: EnginePeer, card: WalletCard?, sourceView: UIView? = nil, sendMoney: @escaping (PeerWalletScreen) -> Void) {
+    public init(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)? = nil, peer: EnginePeer, card: WalletCard?, sourceView: UIView? = nil, isStaticCard: Bool = false, showActionButton: Bool = true, sendMoney: @escaping (PeerWalletScreen) -> Void) {
         self.transitionSource = PeerWalletTransitionSource(view: sourceView)
         super.init(
             context: context,
-            component: PeerWalletOverlayComponent(context: context, peer: peer, card: card, sendMoney: sendMoney),
+            component: PeerWalletOverlayComponent(context: context, peer: peer, card: card, isStaticCard: isStaticCard, showActionButton: showActionButton, sendMoney: sendMoney),
             navigationBarAppearance: .none,
             statusBarStyle: .ignore,
             theme: .default,

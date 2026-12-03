@@ -71,9 +71,10 @@ final class PeerInfoScreenDisclosureItem: PeerInfoScreenItem {
     let hasArrow: Bool
     /// What VoiceOver reads for the label when it is not words (a "!" warning badge).
     let labelAccessibilityText: String?
+    let captureProtectedLabel: Bool
     let action: (() -> Void)?
     
-    init(id: AnyHashable, label: Label = .none, additionalBadgeLabel: String? = nil, additionalBadgeIcon: UIImage? = nil, text: String, icon: UIImage? = nil, iconSignal: Signal<UIImage?, NoError>? = nil, hasArrow: Bool = true, labelAccessibilityText: String? = nil, action: (() -> Void)?) {
+    init(id: AnyHashable, label: Label = .none, additionalBadgeLabel: String? = nil, additionalBadgeIcon: UIImage? = nil, text: String, icon: UIImage? = nil, iconSignal: Signal<UIImage?, NoError>? = nil, hasArrow: Bool = true, labelAccessibilityText: String? = nil, captureProtectedLabel: Bool = false, action: (() -> Void)?) {
         self.id = id
         self.label = label
         self.additionalBadgeLabel = additionalBadgeLabel
@@ -83,6 +84,7 @@ final class PeerInfoScreenDisclosureItem: PeerInfoScreenItem {
         self.iconSignal = iconSignal
         self.hasArrow = hasArrow
         self.labelAccessibilityText = labelAccessibilityText
+        self.captureProtectedLabel = captureProtectedLabel
         self.action = action
     }
     
@@ -424,6 +426,7 @@ private final class PeerInfoScreenDisclosureItemNode: PeerInfoScreenItemNode {
             transition.updateFrame(node: self.labelNode, frame: labelFrame)
         }
         transition.updateFrame(node: self.textNode, frame: textFrame)
+        setLayerCaptureProtected(self.labelNode.layer, item.captureProtectedLabel)
         
         let hasCorners = hasCorners && (topItem == nil || bottomItem == nil)
         let hasTopCorners = hasCorners && topItem == nil

@@ -28,6 +28,12 @@ public func applySmoothRoundedCorners(_ layer: CALayer) {
     applySmoothRoundedCornersImpl(layer)
 }
 
+public func setLayerCaptureProtected(_ layer: CALayer, _ isProtected: Bool) {
+    if getLayerDisableScreenshots(layer) != isProtected {
+        setLayerDisableScreenshots(layer, isProtected)
+    }
+}
+
 public func dumpViews(_ view: UIView) {
     dumpViews(view, indent: "")
 }

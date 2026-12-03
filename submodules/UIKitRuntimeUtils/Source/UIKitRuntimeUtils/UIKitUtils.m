@@ -346,6 +346,18 @@ void setLayerDisableScreenshots(CALayer * _Nonnull layer, bool disableScreenshot
                 break;
             }
         }
+        if (secureView == nil) {
+            textField.secureTextEntry = true;
+            [textField layoutIfNeeded];
+            for (UIView *subview in textField.subviews) {
+                NSString *className = NSStringFromClass([subview class]);
+                if ([className containsString:@"TextLayoutCanvasView"] || [className containsString:@"CanvasView"]) {
+                    secureView = subview;
+                    break;
+                }
+            }
+            textField.secureTextEntry = false;
+        }
     });
     if (secureView == nil) {
         return;

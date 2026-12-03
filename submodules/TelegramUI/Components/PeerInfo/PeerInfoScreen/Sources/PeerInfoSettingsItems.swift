@@ -103,12 +103,13 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
             }))
         } else if settings.suggestPhoneNumberConfirmation, case let .user(peer) = data.peer, !FullGramExtras.shared.shouldHidePhoneNumberNow {
             let phoneNumber = formatPhoneNumber(context: context, number: peer.phone ?? "")
-            items[.phone]!.append(PeerInfoScreenInfoItem(id: 0, title: presentationData.strings.Settings_CheckPhoneNumberTitle(phoneNumber).string, text: .markdown(presentationData.strings.Settings_CheckPhoneNumberText), linkAction: { link in
+            let protectPhoneCapture = FullGramExtras.shared.shouldProtectPhoneNumberFromCapture
+            items[.phone]!.append(PeerInfoScreenInfoItem(id: 0, title: presentationData.strings.Settings_CheckPhoneNumberTitle(phoneNumber).string, text: .markdown(presentationData.strings.Settings_CheckPhoneNumberText), captureProtected: protectPhoneCapture, linkAction: { link in
                 if case .tap = link {
                     interaction.openFaq(presentationData.strings.Settings_CheckPhoneNumberFAQAnchor)
                 }
             }))
-            items[.phone]!.append(PeerInfoScreenActionItem(id: 1, text: presentationData.strings.Settings_KeepPhoneNumber(phoneNumber).string, action: {
+            items[.phone]!.append(PeerInfoScreenActionItem(id: 1, text: presentationData.strings.Settings_KeepPhoneNumber(phoneNumber).string, captureProtected: protectPhoneCapture, action: {
                 let _ = context.engine.notices.dismissServerProvidedSuggestion(suggestion: ServerProvidedSuggestion.validatePhoneNumber.id).startStandalone()
             }))
             items[.phone]!.append(PeerInfoScreenActionItem(id: 2, text: presentationData.strings.Settings_ChangePhoneNumber, action: {
@@ -530,10 +531,12 @@ func settingsEditingItems(data: PeerInfoScreenData?, state: PeerInfoState, conte
     
     if case let .user(user) = data.peer {
         let ru = presentationData.strings.baseLanguageCode.hasPrefix("ru")
-        let phoneLabel = FullGramExtras.shared.shouldHidePhoneNumberNow
+        let hidePhoneNow = FullGramExtras.shared.shouldHidePhoneNumberNow
+        let protectPhoneCapture = FullGramExtras.shared.shouldProtectPhoneNumberFromCapture && !hidePhoneNow
+        let phoneLabel = hidePhoneNow
             ? (ru ? "Скрыт" : "Hidden")
             : (user.phone.flatMap({ formatPhoneNumber(context: context, number: $0) }) ?? "")
-        items[.info]!.append(PeerInfoScreenDisclosureItem(id: ItemPhoneNumber, label: .text(phoneLabel), text: presentationData.strings.Settings_PhoneNumber, icon: PresentationResourcesSettings.recentCalls, action: {
+        items[.info]!.append(PeerInfoScreenDisclosureItem(id: ItemPhoneNumber, label: .text(phoneLabel), text: presentationData.strings.Settings_PhoneNumber, icon: PresentationResourcesSettings.recentCalls, captureProtectedLabel: protectPhoneCapture && !phoneLabel.isEmpty, action: {
             interaction.openSettings(.phoneNumber)
         }))
     }
@@ -559,11 +562,13 @@ func settingsEditingItems(data: PeerInfoScreenData?, state: PeerInfoState, conte
             }
         ))
     }
+    let hideUsernameNow = FullGramExtras.shared.shouldHideUsernameNow
+    let protectUsernameCapture = FullGramExtras.shared.shouldProtectUsernameFromCapture && !hideUsernameNow
     var username = ""
     if let addressName = data.peer?.addressName, !addressName.isEmpty {
-        username = "@\(addressName)"
+        username = hideUsernameNow ? "@••••••••" : "@\(addressName)"
     }
-    items[.info]!.append(PeerInfoScreenDisclosureItem(id: ItemUsername, label: .text(username), text: presentationData.strings.Settings_Username, icon: PresentationResourcesSettings.email, action: {
+    items[.info]!.append(PeerInfoScreenDisclosureItem(id: ItemUsername, label: .text(username), text: presentationData.strings.Settings_Username, icon: PresentationResourcesSettings.email, captureProtectedLabel: protectUsernameCapture && !username.isEmpty, action: {
           interaction.openSettings(.username)
     }))
     

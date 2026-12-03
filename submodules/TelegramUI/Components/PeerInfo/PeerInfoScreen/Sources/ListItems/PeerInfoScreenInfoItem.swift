@@ -15,6 +15,7 @@ final class PeerInfoScreenInfoItem: PeerInfoScreenItem {
     let text: InfoListItemText
     let isWarning: Bool
     let style: InfoListItem.InfoStyle
+    let captureProtected: Bool
     let linkAction: ((InfoListItemLinkAction) -> Void)?
  
     init(
@@ -23,6 +24,7 @@ final class PeerInfoScreenInfoItem: PeerInfoScreenItem {
         text: InfoListItemText,
         isWarning: Bool = false,
         style: InfoListItem.InfoStyle = .default,
+        captureProtected: Bool = false,
         linkAction: ((InfoListItemLinkAction) -> Void)?
     ) {
         self.id = id
@@ -30,6 +32,7 @@ final class PeerInfoScreenInfoItem: PeerInfoScreenItem {
         self.text = text
         self.isWarning = isWarning
         self.style = style
+        self.captureProtected = captureProtected
         self.linkAction = linkAction
     }
     
@@ -102,6 +105,7 @@ private final class PeerInfoScreenInfoItemNode: PeerInfoScreenItemNode {
         let height = itemNode.contentSize.height
         
         transition.updateFrame(node: itemNode, frame: CGRect(origin: CGPoint(), size: itemNode.bounds.size))
+        setLayerCaptureProtected(itemNode.layer, item.captureProtected)
             
         var separatorInset: CGFloat = sideInset
         if bottomItem != nil {

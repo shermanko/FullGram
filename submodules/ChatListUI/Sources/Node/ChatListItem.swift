@@ -2432,6 +2432,19 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
         }
     }
     
+    func applyFullGramPreviewCaptureProtection(_ isProtected: Bool) {
+        setLayerCaptureProtected(self.textNode.textNode.layer, isProtected)
+        setLayerCaptureProtected(self.authorNode.layer, isProtected)
+        setLayerCaptureProtected(self.inputActivitiesNode.layer, isProtected)
+        setLayerCaptureProtected(self.forwardedIconNode.layer, isProtected)
+        if let dustNode = self.dustNode {
+            setLayerCaptureProtected(dustNode.layer, isProtected)
+        }
+        for (_, previewNode) in self.mediaPreviewNodes {
+            setLayerCaptureProtected(previewNode.layer, isProtected)
+        }
+    }
+
     func asyncLayout() -> (_ item: ChatListItem, _ params: ListViewItemLayoutParams, _ first: Bool, _ last: Bool, _ firstWithHeader: Bool, _ nextIsPinned: Bool, _ nextHasActiveRevealControls: Bool) -> (ListViewItemNodeLayout, (Bool, Bool) -> Void) {
         let dateLayout = TextNode.asyncLayout(self.dateNode)
         let textLayout = TextNodeWithEntities.asyncLayout(self.textNode)
@@ -3472,6 +3485,13 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
             default:
                 break
             }
+            let fullGramHidePreviewsNow = FullGramExtras.shared.shouldHidePreviewsNow
+            let fullGramProtectPreviewsFromCapture = FullGramExtras.shared.shouldProtectPreviewsFromCapture
+            if fullGramHidePreviewsNow {
+                currentMessageTypeIcon = nil
+                contentImageSpecs.removeAll()
+                authorAttributedString = nil
+            }
             let messageTypeIconScale = min(1.0, item.presentationData.fontSize.itemListBaseFontSize / 17.0)
             
             if let currentMessageTypeIcon {
@@ -3553,7 +3573,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     titleAttributedString = NSAttributedString(string: item.presentationData.strings.ChatList_ArchivedChatsTitle, font: titleFont, textColor: theme.titleColor)
             }
             
-            if FullGramExtras.shared.shouldHidePreviewsNow {
+            if fullGramHidePreviewsNow {
                 textAttributedString = NSAttributedString(string: "🔒 Скрыто (Приватный режим)", font: textFont, textColor: theme.messageTextColor)
             } else {
                 attributedText = renderInstantPagePreviewIcons(attributedText, font: textFont, textColor: theme.messageTextColor)
@@ -4781,6 +4801,11 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                         }
                     }
                     
+                    let protectPreviewLayer = fullGramProtectPreviewsFromCapture && !fullGramHidePreviewsNow
+                    if protectPreviewLayer {
+                        strongSelf.applyFullGramPreviewCaptureProtection(true)
+                    }
+                    
                     let _ = textApply(TextNodeWithEntities.Arguments(
                         context: item.context,
                         cache: item.interaction.animationCache,
@@ -5388,6 +5413,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     }
                     strongSelf.currentMediaPreviewSpecs = contentImageSpecs
                     strongSelf.currentTextLeftCutout = textLeftCutout
+                    strongSelf.applyFullGramPreviewCaptureProtection(protectPreviewLayer)
                     
                     if let avatarContentImageSpec {
                         strongSelf.avatarNode.isHidden = true

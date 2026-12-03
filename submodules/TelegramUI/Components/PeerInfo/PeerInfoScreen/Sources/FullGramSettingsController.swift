@@ -1017,7 +1017,7 @@ private func fullGramPrivateModeController(context: AccountContext) -> ViewContr
             .hidePreviews(extras.privateModeHidePreviews),
             .hideUsername(extras.privateModeHideUsername),
             .hidePhone(extras.hidePhoneNumber),
-            .footer("Пока режим стримера включён, FullGram скрывает номер телефона и выбранные данные прямо в интерфейсе. Отдельная настройка номера действует при записи или демонстрации экрана, когда режим стримера выключен.")
+            .footer("В обычном режиме интерфейс отображается как обычно. При скриншоте, записи или демонстрации экрана FullGram автоматически скрывает номер телефона и выбранные данные.")
         ]
 
         let data = ItemListPresentationData(presentationData)
