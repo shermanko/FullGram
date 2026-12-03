@@ -566,7 +566,14 @@ public enum FullGramAvatarFrames {
         FullGramAvatarFramePreset(id: "fg_candy_swirl", title: "Candy Swirl", category: "Милые", fileName: "fg_candy_swirl", accentHex: 0xF472B6, isBundled: false),
         FullGramAvatarFramePreset(id: "fg_emerald_vine", title: "Emerald Vine", category: "Природа", fileName: "fg_emerald_vine", accentHex: 0x22C55E, isBundled: false),
         FullGramAvatarFramePreset(id: "fg_fireflies", title: "Night Fireflies", category: "Природа", fileName: "fg_fireflies", accentHex: 0xFACC15, isBundled: false),
-        FullGramAvatarFramePreset(id: "fg_diamond_lux", title: "Diamond Luxury", category: "FullGram", fileName: "fg_diamond_lux", accentHex: 0xE0F2FE, isBundled: true)
+        FullGramAvatarFramePreset(id: "fg_diamond_lux", title: "Diamond Luxury", category: "FullGram", fileName: "fg_diamond_lux", accentHex: 0xE0F2FE, isBundled: true),
+        FullGramAvatarFramePreset(id: "fg_capgirl_charm", title: "Кепка и бантик", category: "FullGram", fileName: "fg_capgirl_charm", accentHex: 0x6BCBFF, isBundled: true),
+        FullGramAvatarFramePreset(id: "fg_twintail_charm", title: "Тёмные хвостики", category: "FullGram", fileName: "fg_twintail_charm", accentHex: 0xA78BFA, isBundled: true),
+        FullGramAvatarFramePreset(id: "fg_blue_schoolgirl", title: "Голубая школа", category: "FullGram", fileName: "fg_blue_schoolgirl", accentHex: 0x60A5FA, isBundled: true),
+        FullGramAvatarFramePreset(id: "fg_aviator_pug", title: "Мопс-пилот", category: "FullGram", fileName: "fg_aviator_pug", accentHex: 0xFBBF24, isBundled: true),
+        FullGramAvatarFramePreset(id: "fg_pink_hero", title: "Розовый герой", category: "FullGram", fileName: "fg_pink_hero", accentHex: 0xF472B6, isBundled: true),
+        FullGramAvatarFramePreset(id: "fg_snow_leopard", title: "Снежный барс", category: "FullGram", fileName: "fg_snow_leopard", accentHex: 0xBAE6FD, isBundled: true),
+        FullGramAvatarFramePreset(id: "fg_gray_kitten", title: "Серый котёнок", category: "FullGram", fileName: "fg_gray_kitten", accentHex: 0xC4B5FD, isBundled: true)
     ]
 
     public static func userUploadedPresets(forPeerId peerId: Int64) -> [FullGramAvatarFramePreset] {

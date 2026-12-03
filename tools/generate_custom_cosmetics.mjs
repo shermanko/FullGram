@@ -477,7 +477,7 @@ function blendPixel(buf, idx, r, g, b, a) {
 }
 
 // ============================================================
-// 50 Custom FullGram Animated Avatar Frames
+// Custom FullGram Animated Avatar Frames
 // ============================================================
 
 const CUSTOM_FRAMES = [
@@ -540,17 +540,31 @@ const CUSTOM_FRAMES = [
   { id: "fg_emerald_vine", title: "Emerald Vine", category: "Природа", accent: 0x22C55E, c1: 0x16A34A, c2: 0x86EFAC, c3: 0xFDE047, style: "petals" },
   { id: "fg_fireflies", title: "Night Fireflies", category: "Природа", accent: 0xFACC15, c1: 0x0F766E, c2: 0xFDE047, c3: 0xFEF9C3, style: "sparkles" },
   { id: "fg_diamond_lux", title: "Diamond Luxury", category: "FullGram", accent: 0xE0F2FE, c1: 0xE0F2FE, c2: 0x93C5FD, c3: 0xFFFFFF, style: "crown" },
+  // Персонажные рамки: тонкое кольцо со звёздами и персонажем в нижнем левом углу.
+  { id: "fg_capgirl_charm", title: "Кепка и бантик", category: "FullGram", accent: 0x6BCBFF, c1: 0x17324F, c2: 0x6BCBFF, c3: 0xD8F3FF, style: "mascot", mascot: "capgirl" },
+  { id: "fg_twintail_charm", title: "Тёмные хвостики", category: "FullGram", accent: 0xA78BFA, c1: 0x29243D, c2: 0xA78BFA, c3: 0xF4D6E8, style: "mascot", mascot: "twintail_schoolgirl" },
+  { id: "fg_blue_schoolgirl", title: "Голубая школа", category: "FullGram", accent: 0x60A5FA, c1: 0x163C68, c2: 0x60A5FA, c3: 0xDDF4FF, style: "mascot", mascot: "blue_schoolgirl" },
+  { id: "fg_aviator_pug", title: "Мопс-пилот", category: "FullGram", accent: 0xFBBF24, c1: 0x3D2A1B, c2: 0xFBBF24, c3: 0xFFF1B8, style: "mascot", mascot: "aviator_pug" },
+  { id: "fg_pink_hero", title: "Розовый герой", category: "FullGram", accent: 0xF472B6, c1: 0x52213D, c2: 0xF472B6, c3: 0xFFE4F2, style: "mascot", mascot: "pink_hero" },
+  { id: "fg_snow_leopard", title: "Снежный барс", category: "FullGram", accent: 0xBAE6FD, c1: 0x344255, c2: 0xBAE6FD, c3: 0xFFFFFF, style: "mascot", mascot: "snow_leopard" },
+  { id: "fg_gray_kitten", title: "Серый котёнок", category: "FullGram", accent: 0xC4B5FD, c1: 0x373348, c2: 0xC4B5FD, c3: 0xF3EEFF, style: "mascot", mascot: "gray_kitten" },
 ];
 
 function renderFrameAPNG(spec) {
-  const S = 184;
+  // Match the 288px canvas used by the existing character frames, instead of
+  // making the newly added mascots look smaller at their native pixel size.
+  const S = spec.mascot ? 288 : 184;
   const sc = S / 224.0;
   const cx = S / 2;
   const cy = S / 2;
-  const numFrames = 10;
+  const numFrames = spec.mascot ? 5 : 10;
   const rgb1 = hexToRGB(spec.c1);
   const rgb2 = hexToRGB(spec.c2);
   const rgb3 = hexToRGB(spec.c3);
+  const mascotSize = Math.round(104 * S / 184);
+  const mascotSticker = spec.mascot
+    ? resizeRGBA(decodePNG(path.join(ROOT, "assets", "frames", "characters", `${spec.mascot}.png`)), mascotSize, mascotSize)
+    : null;
 
   // Strict ring bounds in 224-reference coordinates (dx, dy are normalized by sc = S/224):
   // inner clear circle >= 86px so center of avatar stays 100% unobstructed, outer edge <= 110px.
@@ -587,6 +601,13 @@ function renderFrameAPNG(spec) {
         let hi = 0;
 
         switch (spec.style) {
+          case "mascot": {
+            const band = Math.exp(-Math.pow((r - R_MID) / 3.2, 2));
+            alpha = Math.min(1, band * (0.84 + 0.16 * Math.sin(ang * 3 + phase)) + innerBevel * 0.35);
+            mixT = clamp(0.25 + 0.65 * (0.5 + 0.5 * Math.sin(ang * 2 + phase)), 0, 1);
+            hi = innerBevel * 0.5;
+            break;
+          }
           case "wings": {
             const sideCos = Math.abs(Math.cos(ang));
             const feather = Math.pow(sideCos, 1.45) * (0.65 + 0.35 * Math.cos(ang * 14 - phase));
@@ -864,10 +885,60 @@ function renderFrameAPNG(spec) {
         blendPixel(buf, idx, cr, cg, cb, finalAlpha);
       }
     }
+    if (mascotSticker) {
+      // Leaf accents and glints stay behind the character, like the reference frame.
+      for (const leafAngle of [-2.35, -0.68, 0.32, 0.86]) {
+        const leafR = R_MID + 5.0;
+        const centerX = cx + Math.cos(leafAngle) * leafR * sc;
+        const centerY = cy + Math.sin(leafAngle) * leafR * sc;
+        for (let y = Math.max(0, Math.floor(centerY - 10)); y <= Math.min(S - 1, Math.ceil(centerY + 10)); y++) {
+          for (let x = Math.max(0, Math.floor(centerX - 10)); x <= Math.min(S - 1, Math.ceil(centerX + 10)); x++) {
+            const dx = (x - cx) / sc;
+            const dy = (y - cy) / sc;
+            const tangent = dx * -Math.sin(leafAngle) + dy * Math.cos(leafAngle);
+            const radial = dx * Math.cos(leafAngle) + dy * Math.sin(leafAngle) - leafR;
+            const shape = Math.pow(tangent / 8.0, 2) + Math.pow(radial / 4.3, 2);
+            const alpha = 1.0 - smoothstep(0.72, 1.0, shape);
+            if (alpha <= 0.02) continue;
+            const vein = Math.exp(-Math.pow(radial / 0.8, 2)) * (1.0 - smoothstep(6.0, 8.0, Math.abs(tangent)));
+            const mix = leafAngle < 0 ? 0.0 : 0.65;
+            const idx = (y * S + x) * 4;
+            blendPixel(buf, idx, lerp(rgb2[0], rgb3[0], mix + vein * 0.35), lerp(rgb2[1], rgb3[1], mix + vein * 0.35), lerp(rgb2[2], rgb3[2], mix + vein * 0.35), alpha);
+          }
+        }
+      }
+      for (const starAngle of [-1.72, -0.04, 0.72]) {
+        const starR = R_MID + 10.0;
+        const centerX = cx + Math.cos(starAngle) * starR * sc;
+        const centerY = cy + Math.sin(starAngle) * starR * sc;
+        for (let y = Math.max(0, Math.floor(centerY - 5)); y <= Math.min(S - 1, Math.ceil(centerY + 5)); y++) {
+          for (let x = Math.max(0, Math.floor(centerX - 5)); x <= Math.min(S - 1, Math.ceil(centerX + 5)); x++) {
+            const dx = (x - centerX) / sc;
+            const dy = (y - centerY) / sc;
+            const cross = Math.max(Math.exp(-Math.abs(dx) / 1.25 - Math.abs(dy) / 4.5), Math.exp(-Math.abs(dx) / 4.5 - Math.abs(dy) / 1.25));
+            if (cross <= 0.03) continue;
+            const idx = (y * S + x) * 4;
+            blendPixel(buf, idx, rgb3[0], rgb3[1], rgb3[2], cross * (0.72 + 0.28 * Math.sin(phase + starAngle)));
+          }
+        }
+      }
+
+      const stickerX = Math.round(2 * S / 184);
+      const stickerY = Math.round(80 * S / 184);
+      for (let y = 0; y < mascotSticker.height; y++) {
+        for (let x = 0; x < mascotSticker.width; x++) {
+          const stickerIndex = (y * mascotSticker.width + x) * 4;
+          const alpha = mascotSticker.rgba[stickerIndex + 3] / 255;
+          if (alpha <= 0.005) continue;
+          const targetIndex = ((stickerY + y) * S + stickerX + x) * 4;
+          blendPixel(buf, targetIndex, mascotSticker.rgba[stickerIndex], mascotSticker.rgba[stickerIndex + 1], mascotSticker.rgba[stickerIndex + 2], alpha);
+        }
+      }
+    }
     frames.push(buf);
   }
 
-  return encodeAPNG(S, S, frames, 75, 1000);
+  return encodeAPNG(S, S, frames, spec.mascot ? 120 : 75, 1000);
 }
 
 // ============================================================
@@ -989,7 +1060,10 @@ fs.mkdirSync(bundledFramesDir, { recursive: true });
 let totalFrameBytes = 0;
 let maxFrameBytes = 0;
 let maxFrameName = "";
-for (const spec of CUSTOM_FRAMES) {
+const framesToGenerate = process.argv.includes("--mascot-frames-only")
+  ? CUSTOM_FRAMES.filter((spec) => spec.mascot)
+  : CUSTOM_FRAMES;
+for (const spec of framesToGenerate) {
   const apng = renderFrameAPNG(spec);
   const outPath = path.join(framesDir, `${spec.id}.png`);
   fs.writeFileSync(outPath, apng);
@@ -1003,10 +1077,10 @@ for (const spec of CUSTOM_FRAMES) {
   }
 }
 console.log(
-  `Generated ${CUSTOM_FRAMES.length} custom animated RGBA APNG frames in assets/frames/ (${(totalFrameBytes / 1024 / 1024).toFixed(2)} MB total, max: ${maxFrameName} ${(maxFrameBytes / 1024).toFixed(1)} KB)`
+  `Generated ${framesToGenerate.length} custom animated RGBA APNG frames in assets/frames/ (${(totalFrameBytes / 1024 / 1024).toFixed(2)} MB total, max: ${maxFrameName} ${(maxFrameBytes / 1024).toFixed(1)} KB)`
 );
 
-if (process.argv.includes("--frames-only")) {
+if (process.argv.includes("--frames-only") || process.argv.includes("--mascot-frames-only")) {
   console.log("Frames-only mode: skipped app icon generation.");
   process.exit(0);
 }
