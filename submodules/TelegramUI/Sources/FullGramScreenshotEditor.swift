@@ -74,8 +74,11 @@ final class FullGramScreenshotEditorController: UIViewController {
         super.viewDidLoad()
         self.view.backgroundColor = UIColor(rgb: 0x0B0C10)
         self.title = "FullGram"
-        let brand = UIButton(configuration: Self.brandConfiguration(title: "FullGram"))
-        brand.isUserInteractionEnabled = false
+        let brand = UIImageView(image: UIImage(named: "FullGramApprovedBadge"))
+        brand.contentMode = .scaleAspectFit
+        brand.frame = CGRect(x: 0.0, y: 0.0, width: 127.0, height: 28.0)
+        brand.isAccessibilityElement = true
+        brand.accessibilityLabel = "FullGram"
         self.navigationItem.titleView = brand
 
         self.navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Закрыть", style: .plain, target: self, action: #selector(self.closeTapped))
