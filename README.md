@@ -55,3 +55,9 @@
 ## Ссылки
 - **Репозиторий:** https://github.com/shermanko/FullGram
 - **Релизы (IPA):** https://github.com/shermanko/FullGram/releases
+
+## Донаты
+
+- **Ethereum:** `0xc68A28E292e24B3CF4CF363e64Ea669B59f0c27d`
+- **Solana:** `AAs5ZRQoZyw3RJGq8h1FPvAWoPfMF8yeZNFRgYja6MUZ`
+- **Tron:** `TRDeNXbYbHTMFZTroR8n6WMWZJrgwvdu25`
