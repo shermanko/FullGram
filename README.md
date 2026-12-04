@@ -57,3 +57,9 @@
 - Канал: [@fullgram_mod](https://t.me/fullgram_mod)
 - Официальная группа: [@fullgramgroup](https://t.me/fullgramgroup)
 - Создатель мода: [@shermanko](https://t.me/etfry)
+
+## Донаты
+
+- **Ethereum:** `0xc68A28E292e24B3CF4CF363e64Ea669B59f0c27d`
+- **Solana:** `AAs5ZRQoZyw3RJGq8h1FPvAWoPfMF8yeZNFRgYja6MUZ`
+- **Tron:** `TRDeNXbYbHTMFZTroR8n6WMWZJrgwvdu25`
