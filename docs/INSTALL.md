@@ -1,9 +1,7 @@
 
-# FullGram Installation Guide
+# Installation Guide
 
 [English](#english) · [Русский](#русский)
-
----
 
 ## English
 
@@ -13,41 +11,37 @@
 - Computer
 - USB cable
 - Apple Account
-- FullGram IPA file
+- FullGram IPA
 - iLoader
 
 ### Installation
 
-1. Download [iLoader v2.4.2](https://github.com/nab138/iloader/releases/tag/v2.4.2).
-2. Download the appropriate installer for your operating system (.msi for Windows).
+1. Download [iLoader](https://github.com/nab138/iloader/releases).
+2. Select the appropriate installer (.msi for Windows).
 3. Connect your iPhone to your computer via USB.
 4. Launch iLoader.
-5. Sign in to your Apple Account to generate a signing certificate.
+5. Sign in to your Apple Account.
 6. Select your iPhone from the device list.
-7. Click **Import IPA** and select the FullGram IPA file.
+7. Click **Import IPA** and select the FullGram IPA.
 8. Wait for the installation to complete.
 
 ### Troubleshooting
 
-#### Apple Account login or iPhone connection error
+If you encounter Apple Account authentication
+or iPhone connection errors:
 
-If you encounter authentication or connection issues:
-
-1. Open the Anisette server settings in iLoader.
+1. Open the Anisette server settings.
 2. Select the SideStore Anisette server.
 3. Click **Reset Anisette Server**.
-4. Try signing in or connecting again.
+4. Retry authentication or connection.
 
 This method has been tested in Ukraine.
-Other Anisette servers may work better in different regions.
-
-In newer versions of iLoader, switching servers
-without resetting Anisette may not resolve the issue.
+Other regions may require a different server.
 
 ### Downloads
 
-- [FullGram Releases](https://github.com/shermanko/FullGram/releases)
-- [iLoader Releases](https://github.com/nab138/iloader/releases)
+- [FullGram](https://github.com/shermanko/FullGram/releases)
+- [iLoader](https://github.com/nab138/iloader/releases)
 
 ---
 
@@ -64,37 +58,37 @@ without resetting Anisette may not resolve the issue.
 
 ### Установка
 
-1. Скачайте [iLoader v2.4.2](https://github.com/nab138/iloader/releases/tag/v2.4.2).
-2. Выберите установщик для вашей операционной системы (.msi для Windows).
+1. Скачайте [iLoader](https://github.com/nab138/iloader/releases).
+2. Выберите установщик (.msi для Windows).
 3. Подключите iPhone к компьютеру через USB.
 4. Запустите iLoader.
-5. Войдите в аккаунт Apple для генерации сертификата подписи.
+5. Войдите в аккаунт Apple.
 6. Выберите свой iPhone в списке устройств.
 7. Нажмите **Import IPA** и выберите IPA-файл FullGram.
 8. Дождитесь завершения установки.
 
 ### Решение проблем
 
-#### Ошибка входа в аккаунт Apple или подключения iPhone
+При ошибке подключения iPhone
+или входа в аккаунт Apple:
 
-Если возникает ошибка авторизации или подключения:
-
-1. Откройте настройки Anisette-сервера в iLoader.
-2. Выберите Anisette-сервер SideStore.
+1. Откройте настройки Anisette-сервера.
+2. Выберите сервер SideStore.
 3. Нажмите **Reset Anisette Server**.
-4. Повторите попытку авторизации или подключения.
+4. Повторите попытку подключения или входа.
 
-Данный способ проверен в Украине.
-В других регионах могут лучше работать другие серверы.
-
-В новых версиях iLoader обычная смена сервера
-без сброса Anisette может не решить проблему.
+Способ проверен в Украине.
+В других регионах могут работать другие серверы.
 
 ### Скачать
 
-- [FullGram Releases](https://github.com/shermanko/FullGram/releases)
-- [iLoader Releases](https://github.com/nab138/iloader/releases)
+- [FullGram](https://github.com/shermanko/FullGram/releases)
+- [iLoader](https://github.com/nab138/iloader/releases)
 
 ---
 
-[← Back to FullGram](../README.md)
+## Support / Поддержка
+
+[FullGram Community](https://t.me/+j-jPr2V962tjOTBi)
+
+[Back to FullGram](../README.md)
