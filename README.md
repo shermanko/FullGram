@@ -1,65 +1,142 @@
+
+<div align="center">
+
 # FullGram
 
-> Расширенный iOS-клиент Telegram с модулем приватности, Анти-скамом, локальным AI-ассистентом, системой плагинов (Lua / Python), кастомизацией интерфейса и улучшением загрузки медиа.
+**Your Telegram. Your rules.**
+
+An unofficial Telegram client for iOS focused on
+privacy, Ghost Mode, customization and extensibility.
+
+[![Stars](https://img.shields.io/github/stars/shermanko/FullGram?style=flat-square)](https://github.com/shermanko/FullGram/stargazers)
+[![Forks](https://img.shields.io/github/forks/shermanko/FullGram?style=flat-square)](https://github.com/shermanko/FullGram/forks)
+[![Platform](https://img.shields.io/badge/platform-iOS-black?style=flat-square&logo=apple)](#)
+[![Swift](https://img.shields.io/badge/language-Swift-orange?style=flat-square&logo=swift)](#)
+
+[Releases](https://github.com/shermanko/FullGram/releases) ·
+[Telegram](TELEGRAM_LINK) ·
+[Issues](https://github.com/shermanko/FullGram/issues) ·
+[Русский](README_RU.md)
+
+</div>
 
 ---
 
-## Основные возможности
+## Overview
 
-### Приватность
-- **Режим призрака** — скрытие чтения сообщений, онлайна, набора текста и прогресса загрузки; отложенное чтение после ответа и список чатов-исключений.
-- **Деятельность и следы** — удаление EXIF/GPS/TIFF/IPTC метаданных фото при отправке, случайные имена файлов, очистка трекинг-параметров (`utm_*`, `fbclid`, `yclid` и др.), подтверждение звонков и отложенная отмена отправки.
-- **История сообщений и архив медиа** — локальное сохранение удалённых и отредактированных сообщений и вложений.
+FullGram is an independent Telegram client for iOS
+designed to provide more control over your messaging
+experience through advanced privacy settings,
+customization and additional functionality.
 
-### Чаты и текст
-- **Панель быстрого форматирования** — кнопки `✨ ИИ`, **Ж**, *К*, <u>Ч</u>, ~~З~~, `</>`, **Спойлер** и **Сброс** прямо над полем ввода.
-- **Сообщение и перевод** — Анти-капс, автоперевод перед отправкой, настройка провайдеров перевода (DeepL, Yandex, LibreTranslate и др.) с ключами в iOS Keychain.
-- **Обход ограничений** — сохранение одноразовых фото, видео и кружков.
-- **Бесплатная расшифровка** — локальное распознавание речи в голосовых и кружках на устройстве через `Speech`.
+## Ghost Mode
 
-### Медиа и Аудио
-- **Голос и запикивание матов** — изменение голоса в реальном времени (*Низкий*, *Робот*, *Мультяшный*, *Наркоманский*), автозапикивание ненормативной лексики (*Звон*, *Пустота*, *Дельфинячий писк*) и кнопка **«Тест голоса и запикивания (3 сек)»**.
-- **Кружки и камера** — маски лица в видеокружках (*Пикселизация*, *Размытие*, *Эмодзи*, *Маскот*), настройка разрешения и FPS.
-- **Музыкальный плеер и Микшер** — пресеты эквалайзера (Басы, Вокал, Рок), таймер сна и источники текстов песен.
+Ghost Mode is the core privacy feature of FullGram,
+designed to reduce visible activity in Telegram.
 
-### ИИ Ассистент и маскот
-- **Подключение по API-ключу** — OpenAI, OpenRouter, Groq, Anthropic Claude, Google Gemini или любой OpenAI-совместимый / локальный сервер (Ollama, LM Studio). Ключи шифруются в iOS Keychain.
-- **Команда `.ai` в любом чате** — например: `.ai привет изучи чат и напиши сколько сообщений было 15.05.2026`. Точные счётчики вычисляются локально по истории Telegram до отправки модели.
-- **Сворачиваемое окно в теме приложения** — перетаскивается за шапку, поддерживает стандартный/уменьшенный режим и сворачивание в пилюлю, автоматически адаптируется под выбранную `PresentationTheme`.
-- **Плавающий питомец на экране** — интерактивный маскот поверх экрана; тап открывает или разворачивает ИИ-чат.
-- **Встроенный промпт безопасности** — защита от Prompt Injection (`[UNTRUSTED_CHAT_DATA]`), запрет на утечку секретов и обязательное подтверждение пользователя перед отправкой сообщений или изменением настроек.
+Feature availability depends on the current build
+and Telegram server-side restrictions.
 
-### Система плагинов (Lua и Python)
-- Изолированные встроенные интерпретаторы Lua 5.x и Python 3 без внешних системных зависимостей (`maxSteps = 120 000`, `maxCallDepth = 64`, потокобезопасность через `NSRecursiveLock`).
-- Встроенный редактор кода, консоль логов, автодополнение команд по `.` в чате и **официальный маркет плагинов** для безопасной установки проверенных скриптов без переустановки приложения (загрузка плагинов из чатов и сторонних файлов отключена для безопасности).
-- Встроенный плагин **«1. Информация о чате»** (`.plug info-chat`): дата и время первого/последнего сообщения, частые и редкие слова, подсчёт мата, голосовых сообщений и кружков.
+## Features
 
-### Безопасность и Анти-скам
-- **Анти-скам** — проверка фишинговых ссылок (включая `xn--` Punycode, `@`-маскировку, IP-хосты, `t.me` Mini App параметры), опасных расширений файлов, модули **Анти-офер** и **Анти-OTC**, а также встроенный гайд **«Не попадись»**.
-- **Защита чатов по Face ID / Touch ID** — хранение списка скрытых/заблокированных чатов и состояния блокировки в iOS Keychain + размытие экрана в трее многозадачности + скрытие номера телефона.
+| Feature | Description |
+| :--- | :--- |
+| Ghost Mode | Advanced activity privacy |
+| Privacy | Extended privacy controls |
+| Plugins | Extensible plugin system |
+| AI Assistant | Integrated AI capabilities |
+| Anti-Scam | Suspicious content detection |
+| Customization | Extended appearance settings |
+| Voice Effects | Voice modification |
+| Transcription | Voice message transcription |
 
-### Оформление, Поиск и Бэкап
-- **Кастомизация** — локальные шрифты (`Minecraft`, `JetBrains Mono`, `Dream Font`, `Ink Italic` и др.), OLED-режим, конструктор тем и альтернативные иконки приложения (включая *Маскот*).
-- **Поиск по настройкам** — быстрый поиск любого раздела или тумблера с переключением прямо из результатов.
-- **Единый бэкап `.fullgram`** — экспорт/импорт настроек и тем с защитой плагинов от импорта из сторонних файлов и подтверждением перезаписи белого списка Анти-скама.
-- **Улучшение загрузки** — расширенный пул соединений и ускоренная параллельная загрузка/отправка медиа.
+Check release notes for implementation status
+and feature availability.
+
+## Download
+
+Available builds can be found on the
+[GitHub Releases](https://github.com/shermanko/FullGram/releases) page.
+
+Follow our Telegram channel for development
+updates and beta testing announcements.
+
+## Documentation
+
+- [Installation guide](docs/INSTALL.md)
+- [Build instructions](docs/BUILD.md)
+- [Feature status](docs/FEATURES.md)
+- [Known issues](docs/KNOWN_ISSUES.md)
+- [Roadmap](ROADMAP.md)
+- [Changelog](CHANGELOG.md)
+
+## FAQ
+
+<details>
+<summary>What is FullGram?</summary>
+
+FullGram is an unofficial Telegram client for iOS
+focused on privacy and additional functionality.
+
+</details>
+
+<details>
+<summary>Does Ghost Mode guarantee complete invisibility?</summary>
+
+No. Some activity indicators are controlled
+by Telegram servers.
+
+</details>
+
+<details>
+<summary>Where can I download FullGram?</summary>
+
+Check GitHub Releases and the official
+Telegram channel for available builds.
+
+</details>
+
+<details>
+<summary>How can I report a bug?</summary>
+
+Create an issue with your iOS version,
+device model, FullGram version and reproduction steps.
+
+Do not include sensitive account information.
+
+</details>
+
+<details>
+<summary>Can I contribute to the project?</summary>
+
+Yes. Contributions, translations, bug reports
+and feature suggestions are welcome.
+
+</details>
+
+## Security
+
+To report a security vulnerability,
+please follow our [Security Policy](SECURITY.md).
+
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md)
+before submitting a pull request.
+
+## License & Credits
+
+Based on [Telegram-iOS](https://github.com/TelegramMessenger/Telegram-iOS).
+
+See the repository license and upstream notices.
+
+FullGram is an independent project
+and is not affiliated with Telegram.
 
 ---
 
-## Документация для разработчиков
+<div align="center">
 
-- **[Руководство разработчика плагинов (Lua / Python API, ИИ-протокол)](docs/PLUGIN_API.md)**
+**If you like FullGram, consider giving the repository a star.**
 
----
-
-## Ссылки
-
-- Канал: [@fullgram_mod](https://t.me/fullgram_mod)
-- Официальная группа: [@fullgramgroup](https://t.me/fullgramgroup)
-- Создатель мода: [@shermanko](https://t.me/etfry)
-
-## Донаты
-
-- **Ethereum:** `0xc68A28E292e24B3CF4CF363e64Ea669B59f0c27d`
-- **Solana:** `AAs5ZRQoZyw3RJGq8h1FPvAWoPfMF8yeZNFRgYja6MUZ`
-- **Tron:** `TRDeNXbYbHTMFZTroR8n6WMWZJrgwvdu25`
+</div>
