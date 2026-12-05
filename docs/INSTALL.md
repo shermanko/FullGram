@@ -29,11 +29,20 @@
 
 ### Troubleshooting
 
-**Unable to connect to iPhone or sign in to your Apple Account?**
+#### Apple Account login or iPhone connection error
 
-Try switching to another Anisette server.
+If you encounter authentication or connection issues:
 
-The SideStore Anisette server resolved this issue during our testing.
+1. Open the Anisette server settings in iLoader.
+2. Select the SideStore Anisette server.
+3. Click **Reset Anisette Server**.
+4. Try signing in or connecting again.
+
+This method has been tested in Ukraine.
+Other Anisette servers may work better in different regions.
+
+In newer versions of iLoader, switching servers
+without resetting Anisette may not resolve the issue.
 
 ### Downloads
 
@@ -66,11 +75,20 @@ The SideStore Anisette server resolved this issue during our testing.
 
 ### Решение проблем
 
-**Не удаётся подключить iPhone или войти в аккаунт Apple?**
+#### Ошибка входа в аккаунт Apple или подключения iPhone
 
-Попробуйте выбрать другой Anisette-сервер.
+Если возникает ошибка авторизации или подключения:
 
-Во время нашего тестирования проблему удалось решить с помощью Anisette-сервера SideStore.
+1. Откройте настройки Anisette-сервера в iLoader.
+2. Выберите Anisette-сервер SideStore.
+3. Нажмите **Reset Anisette Server**.
+4. Повторите попытку авторизации или подключения.
+
+Данный способ проверен в Украине.
+В других регионах могут лучше работать другие серверы.
+
+В новых версиях iLoader обычная смена сервера
+без сброса Anisette может не решить проблему.
 
 ### Скачать
 
