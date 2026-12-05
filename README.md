@@ -121,7 +121,7 @@ please follow our [Security Policy](SECURITY.md).
 
 ## Contributing
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md)
+Read [CONTRIBUTING.md](docs/CONTRIBUTING.md)
 before submitting a pull request.
 
 ## License & Credits
