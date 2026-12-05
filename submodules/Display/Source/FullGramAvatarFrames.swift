@@ -112,7 +112,16 @@ public final class FullGramDiscordCosmeticsCatalog: @unchecked Sendable {
         return URLSession(configuration: cfg)
     }()
 
+    private static let bundledCatalog: FullGramDiscordCatalogPayload? = {
+        guard let url = Bundle.main.url(forResource: "FullGramDiscordCatalog", withExtension: "json"),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(FullGramDiscordCatalogPayload.self, from: data)
+    }()
+
     private init() {
+        if let bundled = Self.bundledCatalog {
+            self.apply(bundled)
+        }
         self.loadDiskCache()
     }
 
@@ -149,7 +158,9 @@ public final class FullGramDiscordCosmeticsCatalog: @unchecked Sendable {
     }
 
     private func apply(_ payload: FullGramDiscordCatalogPayload) {
-        let mappedFrames: [FullGramAvatarFramePreset] = payload.frames.map { item in
+        let remoteIds = Set(payload.frames.map(\.id))
+        let localFrames = Self.bundledCatalog?.frames.filter { !remoteIds.contains($0.id) } ?? []
+        let mappedFrames: [FullGramAvatarFramePreset] = (localFrames + payload.frames).map { item in
             FullGramAvatarFramePreset(
                 id: item.id,
                 title: item.title,
@@ -612,7 +623,21 @@ public enum FullGramAvatarFrames {
         return list
     }
 
-    public static let allFrames = customFullGramFrames
+    public static var allFrames: [FullGramAvatarFramePreset] {
+        let remote = FullGramDiscordCosmeticsCatalog.shared.frames
+        let remoteIds = Set(remote.map(\.id))
+        return customFullGramFrames + builtInFrames.filter { !remoteIds.contains($0.id) } + remote
+    }
+
+    public static func catalogCategory(for preset: FullGramAvatarFramePreset) -> String {
+        if preset.id.hasPrefix("dc_") {
+            return "Discord"
+        }
+        if preset.id == "fg_pepe_green" || preset.id == "fg_boykisser" || preset.localCustomPath != nil || preset.id == "custom_url" {
+            return "Fun"
+        }
+        return "FullGram"
+    }
 
     public static func favoritePresets(forPeerId peerId: Int64) -> [FullGramAvatarFramePreset] {
         let uploaded = Dictionary(uniqueKeysWithValues: self.userUploadedPresets(forPeerId: peerId).map { ($0.id, $0) })
@@ -998,7 +1023,8 @@ public final class FullGramAnimatedImageDecoder {
     private static let inflightLock = NSLock()
     private static var inflightCallbacks: [String: [@Sendable (FullGramAnimatedFrameSequence?) -> Void]] = [:]
     private static var inflightDownloadCallbacks: [String: [@Sendable (Bool) -> Void]] = [:]
-    private static var cancelledTokens: Set<UUID> = []
+    private static var activeThumbnailTokens: Set<UUID> = []
+    private static var prefetchingThumbnails: Set<String> = []
     private final class RedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         func urlSession(
             _ session: URLSession,
@@ -1151,50 +1177,51 @@ public final class FullGramAnimatedImageDecoder {
     public static func cancelThumbnail(token: UUID?) {
         guard let token else { return }
         self.inflightLock.lock()
-        if self.cancelledTokens.count >= 512 {
-            self.cancelledTokens.removeAll(keepingCapacity: true)
-        }
-        self.cancelledTokens.insert(token)
+        self.activeThumbnailTokens.remove(token)
         self.inflightLock.unlock()
     }
 
     private static func isCancelled(_ token: UUID) -> Bool {
         self.inflightLock.lock()
-        let flag = self.cancelledTokens.contains(token)
+        let flag = !self.activeThumbnailTokens.contains(token)
         self.inflightLock.unlock()
         return flag
     }
 
+    private static func thumbnailCompletion(
+        token: UUID,
+        completion: @escaping @Sendable (CGImage?) -> Void
+    ) -> @Sendable (CGImage?) -> Void {
+        self.inflightLock.lock()
+        self.activeThumbnailTokens.insert(token)
+        self.inflightLock.unlock()
+        return { image in
+            DispatchQueue.main.async {
+                self.inflightLock.lock()
+                let isActive = self.activeThumbnailTokens.remove(token) != nil
+                self.inflightLock.unlock()
+                // Check at delivery, since a reused cell may cancel after decoding.
+                if isActive {
+                    completion(image)
+                }
+            }
+        }
+    }
+
     public static func prefetchThumbnail(for preset: FullGramAvatarFramePreset, maxPixelSize: Int = 180) {
-        let _ = Self.cachePruneOnce
-        if self.cachedThumbnail(cacheKey: preset.cacheKey) != nil || self.cachedSequence(for: preset) != nil {
+        let key = preset.cacheKey
+        if self.cachedThumbnail(cacheKey: key) != nil || self.cachedSequence(for: preset) != nil {
             return
         }
-        self.ioQueue.async {
-            if let localURL = FullGramAvatarFrames.frameURL(for: preset) {
-                let thumbDst = (!preset.isBundled && preset.localCustomPath == nil) ? FullGramAvatarFrames.cachedThumbnailDiskURL(for: preset) : nil
-                self.decodeOpQueue.addOperation {
-                    _ = self.decodeStaticThumbnail(url: localURL, cacheKey: preset.cacheKey, maxPixelSize: maxPixelSize, diskCacheURL: thumbDst)
-                }
-                return
-            }
-            guard preset.localCustomPath == nil else { return }
-            let thumbDst = FullGramAvatarFrames.cachedThumbnailDiskURL(for: preset)
-            if FileManager.default.fileExists(atPath: thumbDst.path) {
-                self.decodeOpQueue.addOperation {
-                    _ = self.decodeStaticThumbnail(url: thumbDst, cacheKey: preset.cacheKey, maxPixelSize: maxPixelSize)
-                }
-                return
-            }
-            let thumbURLs = FullGramAvatarFrames.thumbnailRemoteURLs(for: preset)
-            let fullURLs = FullGramAvatarFrames.remoteURLs(for: preset)
-            let downloadDst = (thumbURLs == fullURLs) ? FullGramAvatarFrames.cachedDiskURL(for: preset) : thumbDst
-            self.downloadRemoteImage(urls: thumbURLs, dst: downloadDst) { ok in
-                guard ok else { return }
-                self.decodeOpQueue.addOperation {
-                    _ = self.decodeStaticThumbnail(url: downloadDst, cacheKey: preset.cacheKey, maxPixelSize: maxPixelSize, diskCacheURL: thumbDst)
-                }
-            }
+        self.inflightLock.lock()
+        let started = self.prefetchingThumbnails.insert(key).inserted
+        self.inflightLock.unlock()
+        guard started else { return }
+
+        self.thumbnailAsync(for: preset, maxPixelSize: maxPixelSize) { _ in
+            self.inflightLock.lock()
+            self.prefetchingThumbnails.remove(key)
+            self.inflightLock.unlock()
         }
     }
 
@@ -1203,32 +1230,14 @@ public final class FullGramAnimatedImageDecoder {
         if self.cachedThumbnail(cacheKey: cacheKey) != nil {
             return
         }
-        let orderedIndices: [Int] = layerURLs.count > 1 ? [1, 0] : (layerURLs.isEmpty ? [] : [0])
-        guard !orderedIndices.isEmpty else { return }
-        let thumbDiskURL = FullGramProfileEffects.cachedThumbnailURL(effectId: effectId)
-        self.ioQueue.async {
-            if FileManager.default.fileExists(atPath: thumbDiskURL.path),
-               let img = self.decodeStaticThumbnail(url: thumbDiskURL, cacheKey: cacheKey, maxPixelSize: maxPixelSize) {
-                let _ = img
-                return
-            }
-            for idx in orderedIndices {
-                let layerURL = FullGramProfileEffects.cachedLayerURL(effectId: effectId, layerIndex: idx)
-                if FileManager.default.fileExists(atPath: layerURL.path) {
-                    if self.decodeStaticThumbnail(url: layerURL, cacheKey: cacheKey, maxPixelSize: maxPixelSize, diskCacheURL: thumbDiskURL) != nil {
-                        return
-                    }
-                }
-            }
-            let primaryIdx = orderedIndices[0]
-            let primaryDiskURL = FullGramProfileEffects.cachedLayerURL(effectId: effectId, layerIndex: primaryIdx)
-            let urls = self.mirrorURLs(for: [layerURLs[primaryIdx]])
-            self.downloadRemoteImage(urls: urls, dst: primaryDiskURL) { ok in
-                guard ok else { return }
-                self.decodeOpQueue.addOperation {
-                    _ = self.decodeStaticThumbnail(url: primaryDiskURL, cacheKey: cacheKey, maxPixelSize: maxPixelSize, diskCacheURL: thumbDiskURL)
-                }
-            }
+        self.inflightLock.lock()
+        let started = self.prefetchingThumbnails.insert(cacheKey).inserted
+        self.inflightLock.unlock()
+        guard started else { return }
+        self.profileEffectThumbnailAsync(effectId: effectId, layerURLs: layerURLs, maxPixelSize: maxPixelSize) { _ in
+            self.inflightLock.lock()
+            self.prefetchingThumbnails.remove(cacheKey)
+            self.inflightLock.unlock()
         }
     }
 
@@ -1254,6 +1263,7 @@ public final class FullGramAnimatedImageDecoder {
         }
 
         let token = UUID()
+        let deliver = self.thumbnailCompletion(token: token, completion: completion)
         self.ioQueue.async {
             guard !self.isCancelled(token) else { return }
             let thumbDst = (!preset.isBundled && preset.localCustomPath == nil) ? FullGramAvatarFrames.cachedThumbnailDiskURL(for: preset) : nil
@@ -1262,12 +1272,12 @@ public final class FullGramAnimatedImageDecoder {
                     guard !self.isCancelled(token) else { return }
                     let img = self.decodeStaticThumbnail(url: localURL, cacheKey: preset.cacheKey, maxPixelSize: maxPixelSize, diskCacheURL: thumbDst)
                     guard !self.isCancelled(token) else { return }
-                    DispatchQueue.main.async { completion(img) }
+                    deliver(img)
                 }
                 return
             }
             guard preset.localCustomPath == nil else {
-                DispatchQueue.main.async { completion(nil) }
+                deliver(nil)
                 return
             }
             let diskThumb = FullGramAvatarFrames.cachedThumbnailDiskURL(for: preset)
@@ -1276,7 +1286,7 @@ public final class FullGramAnimatedImageDecoder {
                     guard !self.isCancelled(token) else { return }
                     let img = self.decodeStaticThumbnail(url: diskThumb, cacheKey: preset.cacheKey, maxPixelSize: maxPixelSize)
                     guard !self.isCancelled(token) else { return }
-                    DispatchQueue.main.async { completion(img) }
+                    deliver(img)
                 }
                 return
             }
@@ -1286,14 +1296,14 @@ public final class FullGramAnimatedImageDecoder {
             self.downloadRemoteImage(urls: thumbURLs, dst: downloadDst) { ok in
                 guard !self.isCancelled(token) else { return }
                 guard ok else {
-                    DispatchQueue.main.async { completion(nil) }
+                    deliver(nil)
                     return
                 }
                 self.decodeOpQueue.addOperation {
                     guard !self.isCancelled(token) else { return }
                     let img = self.decodeStaticThumbnail(url: downloadDst, cacheKey: preset.cacheKey, maxPixelSize: maxPixelSize, diskCacheURL: diskThumb)
                     guard !self.isCancelled(token) else { return }
-                    DispatchQueue.main.async { completion(img) }
+                    deliver(img)
                 }
             }
         }
@@ -1328,6 +1338,7 @@ public final class FullGramAnimatedImageDecoder {
         }
 
         let token = UUID()
+        let deliver = self.thumbnailCompletion(token: token, completion: completion)
         let thumbDiskURL = FullGramProfileEffects.cachedThumbnailURL(effectId: effectId)
         self.ioQueue.async {
             guard !self.isCancelled(token) else { return }
@@ -1335,7 +1346,7 @@ public final class FullGramAnimatedImageDecoder {
                 self.decodeOpQueue.addOperation {
                     guard !self.isCancelled(token) else { return }
                     if let img = self.decodeStaticThumbnail(url: thumbDiskURL, cacheKey: cacheKey, maxPixelSize: maxPixelSize) {
-                        DispatchQueue.main.async { completion(img) }
+                        deliver(img)
                     } else {
                         try? FileManager.default.removeItem(at: thumbDiskURL)
                         self.resolveProfileEffectThumbnailFromLayers(
@@ -1346,7 +1357,7 @@ public final class FullGramAnimatedImageDecoder {
                             maxPixelSize: maxPixelSize,
                             thumbDiskURL: thumbDiskURL,
                             token: token,
-                            completion: completion
+                            completion: deliver
                         )
                     }
                 }
@@ -1360,7 +1371,7 @@ public final class FullGramAnimatedImageDecoder {
                 maxPixelSize: maxPixelSize,
                 thumbDiskURL: thumbDiskURL,
                 token: token,
-                completion: completion
+                completion: deliver
             )
         }
         return token
@@ -1388,7 +1399,7 @@ public final class FullGramAnimatedImageDecoder {
     ) {
         guard !self.isCancelled(token), let firstIdx = orderedIndices.first else {
             if !self.isCancelled(token) {
-                DispatchQueue.main.async { completion(nil) }
+                completion(nil)
             }
             return
         }
@@ -1399,7 +1410,7 @@ public final class FullGramAnimatedImageDecoder {
                 guard !self.isCancelled(token) else { return }
                 if let img = self.decodeStaticThumbnail(url: diskURL, cacheKey: cacheKey, maxPixelSize: maxPixelSize, diskCacheURL: thumbDiskURL),
                    self.isImageVisiblyOpaque(img) {
-                    DispatchQueue.main.async { completion(img) }
+                    completion(img)
                 } else if !restIndices.isEmpty {
                     self.resolveProfileEffectThumbnailFromLayers(
                         effectId: effectId,
@@ -1413,7 +1424,7 @@ public final class FullGramAnimatedImageDecoder {
                     )
                 } else {
                     let fallbackImg = self.decodeStaticThumbnail(url: diskURL, cacheKey: cacheKey, maxPixelSize: maxPixelSize)
-                    DispatchQueue.main.async { completion(fallbackImg) }
+                    completion(fallbackImg)
                 }
             }
             return
@@ -1434,7 +1445,7 @@ public final class FullGramAnimatedImageDecoder {
                         completion: completion
                     )
                 } else {
-                    DispatchQueue.main.async { completion(nil) }
+                    completion(nil)
                 }
                 return
             }
@@ -1442,7 +1453,7 @@ public final class FullGramAnimatedImageDecoder {
                 guard !self.isCancelled(token) else { return }
                 if let img = self.decodeStaticThumbnail(url: diskURL, cacheKey: cacheKey, maxPixelSize: maxPixelSize, diskCacheURL: thumbDiskURL),
                    self.isImageVisiblyOpaque(img) {
-                    DispatchQueue.main.async { completion(img) }
+                    completion(img)
                 } else if !restIndices.isEmpty {
                     self.resolveProfileEffectThumbnailFromLayers(
                         effectId: effectId,
@@ -1456,7 +1467,7 @@ public final class FullGramAnimatedImageDecoder {
                     )
                 } else {
                     let fallbackImg = self.decodeStaticThumbnail(url: diskURL, cacheKey: cacheKey, maxPixelSize: maxPixelSize)
-                    DispatchQueue.main.async { completion(fallbackImg) }
+                    completion(fallbackImg)
                 }
             }
         }
@@ -2084,6 +2095,9 @@ public final class FullGramAvatarFrameView: UIView {
     }
 
     public func configureThumbnail(with preset: FullGramAvatarFramePreset?) {
+        if let preset, self.pendingFrameId == preset.cacheKey, self.activeThumbToken != nil {
+            return
+        }
         FullGramAnimatedImageDecoder.cancelThumbnail(token: self.activeThumbToken)
         self.activeThumbToken = nil
         guard let preset else {
@@ -2254,6 +2268,9 @@ public final class FullGramProfileEffectOverlayView: UIView {
     }
 
     public func configureThumbnail(with preset: FullGramProfileEffectPreset?) {
+        if let preset, self.pendingEffectId == preset.id, self.activeThumbToken != nil {
+            return
+        }
         FullGramAnimatedImageDecoder.cancelThumbnail(token: self.activeThumbToken)
         self.activeThumbToken = nil
         guard let preset, !preset.layerURLs.isEmpty else {

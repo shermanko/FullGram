@@ -557,11 +557,12 @@ public enum FullGramNicknameStyle {
 
     public static func applyGlow(to layer: CALayer, style: (color: UIColor, glowEnabled: Bool)?, radius: CGFloat = 9.0) {
         if let style, style.glowEnabled {
-            layer.shadowColor = style.color.cgColor
-            layer.shadowRadius = radius
-            layer.shadowOpacity = 1.0
-            layer.shadowOffset = .zero
-            layer.masksToBounds = false
+            let color = style.color.cgColor
+            if layer.shadowColor != color { layer.shadowColor = color }
+            if layer.shadowRadius != radius { layer.shadowRadius = radius }
+            if layer.shadowOpacity != 1.0 { layer.shadowOpacity = 1.0 }
+            if layer.shadowOffset != .zero { layer.shadowOffset = .zero }
+            if layer.masksToBounds { layer.masksToBounds = false }
         } else if layer.shadowOpacity != 0.0 {
             layer.shadowColor = nil
             layer.shadowRadius = 0.0

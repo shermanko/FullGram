@@ -53,20 +53,7 @@ final class FullGramSleepTimer {
             if case let .minutes(mins) = normalizedMode, mins > 0 {
                 self.targetDate = Date().addingTimeInterval(TimeInterval(mins * 60))
                 self.lastReportedLabel = self.shortLabel
-                let t = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
-                    guard let self, let target = self.targetDate else { return }
-                    if target.timeIntervalSinceNow <= 0 {
-                        self.fire()
-                    } else {
-                        let nextLabel = self.shortLabel
-                        if nextLabel != self.lastReportedLabel {
-                            self.lastReportedLabel = nextLabel
-                            NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
-                        }
-                    }
-                }
-                RunLoop.main.add(t, forMode: .common)
-                self.timer = t
+                self.scheduleNextTick()
             }
             NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
         }
@@ -75,6 +62,35 @@ final class FullGramSleepTimer {
         } else {
             DispatchQueue.main.async(execute: apply)
         }
+    }
+
+    private func scheduleNextTick() {
+        self.timer?.invalidate()
+        self.timer = nil
+        guard let target = self.targetDate else { return }
+        let remaining = target.timeIntervalSinceNow
+        guard remaining > 0 else {
+            self.fire()
+            return
+        }
+        // The label displays whole minutes; wake only when it changes or expires.
+        let displayedMinutes = ceil(remaining / 60.0)
+        let delay = max(0.01, remaining - (displayedMinutes - 1.0) * 60.0)
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            guard let self, let target = self.targetDate else { return }
+            if target.timeIntervalSinceNow <= 0 {
+                self.fire()
+            } else {
+                let nextLabel = self.shortLabel
+                if nextLabel != self.lastReportedLabel {
+                    self.lastReportedLabel = nextLabel
+                    NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
+                }
+                self.scheduleNextTick()
+            }
+        }
+        self.timer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     func handleTrackChanged() {

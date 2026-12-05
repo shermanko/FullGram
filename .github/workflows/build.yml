@@ -47,7 +47,9 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Run FullGram source and config checks
-        run: python3 tools/ci_checks.py
+        run: |
+          python3 tools/ci_checks.py
+          python3 -m unittest discover -s tools -p 'test_recompress_ipa.py'
 
   build:
     name: Build FullGram iOS
@@ -199,7 +201,10 @@ jobs:
           echo "BUILD_CONFIG_PATH=$GITHUB_WORKSPACE/build-input/ci-configuration.json" >> "$GITHUB_ENV"
 
       - name: Run FullGram source and submodule checks
-        run: python3 tools/ci_checks.py --require-submodules
+        run: |
+          python3 tools/ci_checks.py
+          python3 -m unittest discover -s tools -p 'test_recompress_ipa.py'
+          python3 tools/ci_checks.py --require-submodules
 
       - name: Restore Bazel repo cache
         id: bazel-repo-cache
@@ -235,11 +240,16 @@ jobs:
       - name: Build FullGram IPA
         env:
           BUILD_CONFIGURATION: ${{ inputs.configuration || 'release_arm64' }}
+          SKIP_DISK_CACHE: ${{ inputs.skip_cache || false }}
         run: |
           set -euo pipefail
           SOURCE_DIR=/Users/Shared/telegram-ios
+          ARTIFACTS_DIR="$GITHUB_WORKSPACE/build/artifacts"
           BAZEL_USER_ROOT=/private/var/tmp/_bazel_containerhost
-          CACHE_DIR=/Users/Shared/bazel-disk-cache
+          BAZEL_ARGS=(--bazelUserRoot="$BAZEL_USER_ROOT")
+          if [ "$SKIP_DISK_CACHE" != "true" ]; then
+            BAZEL_ARGS+=(--cacheDir=/Users/Shared/bazel-disk-cache)
+          fi
 
           cd "$SOURCE_DIR"
 
@@ -320,8 +330,7 @@ jobs:
           fi
 
           python3 -u build-system/Make/Make.py \
-            --bazelUserRoot="$BAZEL_USER_ROOT" \
-            --cacheDir="$CACHE_DIR" \
+            "${BAZEL_ARGS[@]}" \
             ${XCODE_OVERRIDE_FLAG:-} \
             build \
             ${PARALLEL_SWIFTMODULE_FLAG:-} \
@@ -331,38 +340,17 @@ jobs:
             --configurationPath="build-input/active-configuration.json" \
             --configuration="$BUILD_CONFIGURATION" \
             --buildNumber="$BUILD_NUMBER" \
-            --outputBuildArtifactsPath="$SOURCE_DIR/build/artifacts" \
+            --outputBuildArtifactsPath="$ARTIFACTS_DIR" \
             2>&1 | tee "$GITHUB_WORKSPACE/build.log"
 
-          IPA_PATH="$SOURCE_DIR/build/artifacts/Telegram.ipa"
+          IPA_PATH="$ARTIFACTS_DIR/Telegram.ipa"
           if [ ! -s "$IPA_PATH" ]; then
             echo "::error::Build finished without producing Telegram.ipa"
             exit 1
           fi
           ccache -s || true
 
-          python3 - "$IPA_PATH" <<'PY'
-          import stat, sys, zipfile
-          from pathlib import Path
-
-          ipa_path = Path(sys.argv[1])
-          tmp_path = ipa_path.with_suffix(".ipa.tmp")
-          orig_size = ipa_path.stat().st_size
-          with zipfile.ZipFile(ipa_path, "r") as zin, zipfile.ZipFile(
-              tmp_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6
-          ) as zout:
-              for info in zin.infolist():
-                  data = zin.read(info.filename)
-                  is_symlink = stat.S_ISLNK(info.external_attr >> 16)
-                  info.compress_type = zipfile.ZIP_STORED if is_symlink else zipfile.ZIP_DEFLATED
-                  zout.writestr(info, data)
-          if tmp_path.stat().st_size < orig_size:
-              tmp_path.replace(ipa_path)
-              new_size = ipa_path.stat().st_size
-              print(f"Recompressed IPA: {orig_size / (1024*1024):.2f} MiB -> {new_size / (1024*1024):.2f} MiB")
-          else:
-              tmp_path.unlink(missing_ok=True)
-          PY
+          python3 "$GITHUB_WORKSPACE/tools/recompress_ipa.py" "$IPA_PATH"
 
           python3 - "$IPA_PATH" "$BUILD_CONFIGURATION" <<'PY'
           import hashlib, plistlib, struct, sys, zipfile
@@ -372,7 +360,16 @@ jobs:
           cfg = sys.argv[2]
           with zipfile.ZipFile(ipa_path) as zf:
               info = plistlib.loads(zf.read("Payload/Telegram.app/Info.plist"))
-              binary = zf.read("Payload/Telegram.app/" + info["CFBundleExecutable"])
+              with zf.open("Payload/Telegram.app/" + info["CFBundleExecutable"]) as executable:
+                  header = executable.read(32)
+                  if len(header) != 32:
+                      raise SystemExit("Truncated Mach-O header")
+                  commands_size = struct.unpack_from("<I", header, 20)[0]
+                  if commands_size > 16 * 1024 * 1024:
+                      raise SystemExit("Unreasonable Mach-O load commands size")
+                  binary = header + executable.read(commands_size)
+                  if len(binary) != 32 + commands_size:
+                      raise SystemExit("Truncated Mach-O load commands")
               if binary[:4] != b"\xcf\xfa\xed\xfe":
                   raise SystemExit("Expected 64-bit Mach-O executable")
               if int.from_bytes(binary[4:8], "little") != 0x0100000C:
@@ -381,13 +378,21 @@ jobs:
               platform_id = None
               cursor = 32
               for _ in range(struct.unpack_from("<I", binary, 16)[0]):
+                  if cursor + 8 > len(binary):
+                      raise SystemExit("Truncated Mach-O command")
                   cmd_id, cmd_size = struct.unpack_from("<II", binary, cursor)
+                  if cmd_size < 8 or cursor + cmd_size > len(binary):
+                      raise SystemExit("Invalid Mach-O command size")
                   if cmd_id == 0x32 and cmd_size >= 24:
                       platform_id = struct.unpack_from("<I", binary, cursor + 8)[0]
                   cursor += cmd_size
               if platform_id != expected_platform:
                   raise SystemExit(f"Wrong Mach-O platform: expected {expected_platform}, got {platform_id}")
-          sha = hashlib.sha256(ipa_path.read_bytes()).hexdigest()
+          digest = hashlib.sha256()
+          with ipa_path.open("rb") as stream:
+              for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                  digest.update(chunk)
+          sha = digest.hexdigest()
           print(f"Verified unsigned arm64 IPA ({ipa_path.stat().st_size / (1024*1024):.2f} MiB), sha256={sha}")
           PY
 
@@ -405,20 +410,12 @@ jobs:
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Stage build artifacts
-        if: success()
-        run: |
-          set -euo pipefail
-          rm -rf "$GITHUB_WORKSPACE/build/artifacts"
-          mkdir -p "$GITHUB_WORKSPACE/build"
-          cp -a /Users/Shared/telegram-ios/build/artifacts "$GITHUB_WORKSPACE/build/artifacts"
-          ls -lh "$GITHUB_WORKSPACE/build/artifacts"
-
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
           name: FullGram-ipa
           path: build/artifacts/Telegram.ipa
+          compression-level: 0
           if-no-files-found: error
 
       - name: Upload DSYMs artifact
@@ -426,6 +423,7 @@ jobs:
         with:
           name: FullGram-dsyms
           path: build/artifacts/Telegram.DSYMs.zip
+          compression-level: 0
           if-no-files-found: ignore
 
       - name: Attest the IPA
