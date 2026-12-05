@@ -121,8 +121,13 @@ please follow our [Security Policy](SECURITY.md).
 
 ## Contributing
 
-Read [CONTRIBUTING.md](docs/CONTRIBUTING.md)
-before submitting a pull request.
+Contributions, translations, bug reports
+and feature suggestions are welcome.
+
+Read our [Contributing Guidelines](https://github.com/shermanko/FullGram/blob/master/docs/CONTRIBUTING.md) before submitting a pull request.
+
+Report bugs and suggest features in our
+[Telegram Community](https://t.me/+j-jPr2V962tjOTBi).
 
 ## License & Credits
 
