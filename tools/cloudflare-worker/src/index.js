@@ -951,6 +951,10 @@ async function loadBetaUsers(env) {
 
 async function saveBetaUsers(env, data) {
   if (!env.FULLGRAM_KV) return;
+  // Beta access uses numeric IDs; do not retain optional Telegram usernames.
+  for (const user of Object.values(data.users || {})) {
+    if (user && typeof user === "object") delete user.username;
+  }
   await env.FULLGRAM_KV.put("beta_users_v1", JSON.stringify(data));
 }
 
@@ -1054,7 +1058,6 @@ async function redeemBetaInvite(env, rawCode, rawPeerId, opts = {}) {
       ? existingUser.deviceHash
       : (opts.deviceHash || existingUser?.deviceHash || ""),
     via: opts.via || existingUser?.via || "app",
-    username: opts.username || existingUser?.username || "",
     activatedAt: existingUser?.activatedAt || now,
     updatedAt: now,
     revoked: false
@@ -2242,8 +2245,7 @@ async function handleTelegramWebhook(request, env, origin) {
     );
     if (isExplicitBetaRedeem) {
       const result = await redeemBetaInvite(env, extractedBetaCode, preSenderId, {
-        via: "bot",
-        username: preMsg.from?.username || ""
+        via: "bot"
       });
       if (result.ok) {
         await sendTelegramMessage(
@@ -3042,20 +3044,17 @@ export default {
         const body = await request.json();
         const rawCode = extractBetaInviteCodeFromText(body.code || "") || String(body.code || "").trim();
         let peerId = normalizePeerId(body.peerId != null ? String(body.peerId).trim() : "");
-        let verifiedUsername = "";
         if (typeof body.initData === "string" && body.initData.trim() && env.TG_BOT_TOKEN) {
           const verified = await verifyTelegramInitData(body.initData.trim(), env);
           if (verified?.uid) {
             peerId = normalizePeerId(String(verified.uid));
-            verifiedUsername = String(verified.username || "");
           }
         }
         if (!rawCode || !peerId || !/^-?\d{4,20}$/.test(peerId)) {
           return jsonResponse({ ok: false, error: "Укажите корректный код приглашения и числовой Telegram ID." }, 400);
         }
         const result = await redeemBetaInvite(env, rawCode, peerId, {
-          via: "web",
-          username: verifiedUsername
+          via: "web"
         });
         if (!result.ok) {
           return jsonResponse({ ok: false, error: result.error }, result.status || 403);

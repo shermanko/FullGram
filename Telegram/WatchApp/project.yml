@@ -63,7 +63,7 @@ targets:
         TG_API_ID: $(TG_API_ID)
         TG_API_HASH: $(TG_API_HASH)
         NSAppTransportSecurity:
-          NSAllowsArbitraryLoads: true
+          NSAllowsArbitraryLoads: false
         NSMicrophoneUsageDescription: Record voice messages to send in chats.
         NSLocationWhenInUseUsageDescription: Share your current location in chats.
     settings:

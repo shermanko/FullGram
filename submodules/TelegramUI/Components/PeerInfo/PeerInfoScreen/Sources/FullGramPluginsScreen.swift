@@ -13,6 +13,7 @@ import ItemListUI
 
 private final class FullGramPluginsArguments {
     let toggleSystem: (Bool) -> Void
+    let toggleSensitive: (Bool) -> Void
     let toggleBackground: (Bool) -> Void
     let createPlugin: (FullGramPluginLanguage) -> Void
     let importFromFile: () -> Void
@@ -21,6 +22,7 @@ private final class FullGramPluginsArguments {
 
     init(
         toggleSystem: @escaping (Bool) -> Void,
+        toggleSensitive: @escaping (Bool) -> Void,
         toggleBackground: @escaping (Bool) -> Void,
         createPlugin: @escaping (FullGramPluginLanguage) -> Void,
         importFromFile: @escaping () -> Void,
@@ -28,6 +30,7 @@ private final class FullGramPluginsArguments {
         openApiDocs: @escaping () -> Void
     ) {
         self.toggleSystem = toggleSystem
+        self.toggleSensitive = toggleSensitive
         self.toggleBackground = toggleBackground
         self.createPlugin = createPlugin
         self.importFromFile = importFromFile
@@ -43,6 +46,7 @@ private enum FullGramPluginsSection: Int32 {
 }
 
 private enum FullGramPluginsEntry: ItemListNodeEntry {
+    case sensitiveSwitch(Bool)
     case systemSwitch(Bool)
     case backgroundSwitch(Bool)
     case systemInfo(String)
@@ -57,7 +61,7 @@ private enum FullGramPluginsEntry: ItemListNodeEntry {
 
     var section: ItemListSectionId {
         switch self {
-        case .systemSwitch, .backgroundSwitch, .systemInfo: return FullGramPluginsSection.system.rawValue
+        case .sensitiveSwitch, .systemSwitch, .backgroundSwitch, .systemInfo: return FullGramPluginsSection.system.rawValue
         case .createLua, .createPython, .createRust, .importFile, .apiDocs: return FullGramPluginsSection.actions.rawValue
         case .listHeader, .emptyListInfo, .pluginItem: return FullGramPluginsSection.list.rawValue
         }
@@ -65,9 +69,10 @@ private enum FullGramPluginsEntry: ItemListNodeEntry {
 
     var stableId: Int32 {
         switch self {
+        case .sensitiveSwitch: return 2
         case .systemSwitch: return 0
         case .backgroundSwitch: return 1
-        case .systemInfo: return 2
+        case .systemInfo: return 3
         case .createLua: return 10
         case .createPython: return 11
         case .createRust: return 12
@@ -86,6 +91,8 @@ private enum FullGramPluginsEntry: ItemListNodeEntry {
     func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
         let args = arguments as! FullGramPluginsArguments
         switch self {
+        case let .sensitiveSwitch(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Разрешить чувствительные действия плагинов", value: value, sectionId: self.section, style: .blocks, updated: args.toggleSensitive)
         case let .systemSwitch(value):
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Включить систему плагинов", value: value, sectionId: self.section, style: .blocks, updated: args.toggleSystem)
         case let .backgroundSwitch(value):
@@ -156,6 +163,23 @@ func fullGramPluginsController(context: AccountContext) -> ViewController {
         toggleSystem: { enabled in
             FullGramPluginManager.shared.isSystemEnabled = enabled
             bump()
+        },
+        toggleSensitive: { enabled in
+            if !enabled {
+                FullGramPluginManager.shared.sensitiveActionsConsent = false
+                bump()
+                return
+            }
+            let alert = UIAlertController(title: "Доступ плагинов", message: "Плагины с правами net, clipboard и chat смогут обращаться к сети, читать и менять буфер обмена, читать данные чата, отправлять сообщения и менять черновики. Разрешение действует для всех плагинов и отключается этим переключателем.", preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "Отказать", style: .cancel) { _ in
+                FullGramPluginManager.shared.sensitiveActionsConsent = false
+                bump()
+            })
+            alert.addAction(UIAlertAction(title: "Разрешить", style: .default) { _ in
+                FullGramPluginManager.shared.sensitiveActionsConsent = true
+                bump()
+            })
+            presentNativeImpl?(alert)
         },
         toggleBackground: { enabled in
             FullGramPluginManager.shared.isBackgroundExecutionEnabled = enabled
@@ -278,6 +302,7 @@ fn on_outgoing_message(ctx: Context) -> Option<String> {
         var entries: [FullGramPluginsEntry] = [
             .systemSwitch(manager.isSystemEnabled),
             .backgroundSwitch(manager.isBackgroundExecutionEnabled),
+            .sensitiveSwitch(manager.sensitiveActionsConsent),
             .systemInfo("FullGram Plugin System v2.0 (Lua, Python, Rust):\n• Создавайте собственные плагины или импортируйте готовые скрипты (.lua, .py, .rs).\n• В чате введите «.» или нажмите «⚡ Плагины» над полем ввода.\n• Фоновый движок (\(bgSummary.running ? "активен" : "на паузе"), активных: \(bgSummary.activeCount), тиков: \(bgSummary.totalTicks)) выполняет on_background_tick в фоне и при сворачивании приложения."),
             .createLua,
             .createPython,

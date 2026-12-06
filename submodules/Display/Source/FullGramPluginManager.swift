@@ -421,6 +421,16 @@ public final class FullGramPluginManager: @unchecked Sendable {
         self.loadCachedProfileFromDisk()
     }
 
+    /// Explicit opt-in, independent of a plugin's self-declared permissions.
+    public var sensitiveActionsConsent: Bool {
+        get { UserDefaults.standard.bool(forKey: "fullgram.plugins.sensitiveConsent.v1") }
+        set { UserDefaults.standard.set(newValue, forKey: "fullgram.plugins.sensitiveConsent.v1") }
+    }
+
+    private func allowsSensitiveActions() -> Bool {
+        return self.sensitiveActionsConsent && self.isSystemEnabled
+    }
+
     public var isSystemEnabled: Bool {
         get {
             self.lock.lock()
@@ -1754,9 +1764,12 @@ public final class FullGramPluginManager: @unchecked Sendable {
         timeout: Double = 8.0,
         pluginId: String
     ) -> (status: Int, body: String?, error: String?) {
+        guard self.allowsSensitiveActions() else {
+            return (0, nil, "Plugin consent required")
+        }
         guard let url = URL(string: urlString),
               let scheme = url.scheme?.lowercased(),
-              scheme == "https" || scheme == "http",
+              scheme == "https",
               let host = url.host?.lowercased(), !host.isEmpty else {
             return (0, nil, "Invalid URL")
         }
@@ -1918,13 +1931,14 @@ public final class FullGramPluginManager: @unchecked Sendable {
         }
 
         let clipboardSetFn: ([FullGramPluginValue]) -> FullGramPluginValue = { [weak self] args in
-            guard allowClipboard else {
+            guard allowClipboard && !isSandboxTest && self?.allowsSensitiveActions() == true else {
                 self?.appendLog(pluginId: pluginId, message: "BLOCKED: clipboard_set requires @permission clipboard")
                 return .bool(false)
             }
             let text = args.first?.asString ?? ""
             if !isSandboxTest {
                 DispatchQueue.main.async {
+                    guard self?.allowsSensitiveActions() == true else { return }
                     MainActor.assumeIsolated {
                         UIPasteboard.general.string = text
                     }
@@ -1934,7 +1948,7 @@ public final class FullGramPluginManager: @unchecked Sendable {
         }
 
         let clipboardGetFn: ([FullGramPluginValue]) -> FullGramPluginValue = { [weak self] _ in
-            guard allowClipboard else {
+            guard allowClipboard && !isSandboxTest && self?.allowsSensitiveActions() == true else {
                 self?.appendLog(pluginId: pluginId, message: "BLOCKED: clipboard_get requires @permission clipboard")
                 return .string("")
             }
@@ -2253,7 +2267,7 @@ public final class FullGramPluginManager: @unchecked Sendable {
             return .nil
         }
         let getChatStatsFn: ([FullGramPluginValue]) -> FullGramPluginValue = { [weak self] _ in
-            guard allowChat else {
+            guard allowChat && !isSandboxTest && self?.allowsSensitiveActions() == true else {
                 self?.appendLog(pluginId: pluginId, message: "BLOCKED: get_chat_stats requires @permission chat")
                 return .nil
             }
@@ -2264,7 +2278,7 @@ public final class FullGramPluginManager: @unchecked Sendable {
         }
         let getActiveChatFn: ([FullGramPluginValue]) -> FullGramPluginValue = { [weak self] _ in
             guard let self else { return .nil }
-            guard allowChat else {
+            guard allowChat && !isSandboxTest && self.allowsSensitiveActions() else {
                 self.appendLog(pluginId: pluginId, message: "BLOCKED: get_active_chat requires @permission chat")
                 return .nil
             }
@@ -2278,7 +2292,7 @@ public final class FullGramPluginManager: @unchecked Sendable {
         }
         let sendMessageFn: ([FullGramPluginValue]) -> FullGramPluginValue = { [weak self] args in
             guard let self else { return .bool(false) }
-            guard allowChat else {
+            guard allowChat && !isSandboxTest && self.allowsSensitiveActions() else {
                 self.appendLog(pluginId: pluginId, message: "BLOCKED: send_message requires @permission chat")
                 return .bool(false)
             }
@@ -2302,13 +2316,14 @@ public final class FullGramPluginManager: @unchecked Sendable {
             var info: [String: Any] = ["text": text, "pluginId": pluginId]
             if let peerId { info["peerId"] = peerId }
             DispatchQueue.main.async {
+                guard self.allowsSensitiveActions() else { return }
                 NotificationCenter.default.post(name: FullGramPluginNotifications.sendMessageRequested, object: nil, userInfo: info)
             }
             return .bool(true)
         }
         let setDraftFn: ([FullGramPluginValue]) -> FullGramPluginValue = { [weak self] args in
             guard let self else { return .bool(false) }
-            guard allowChat else {
+            guard allowChat && !isSandboxTest && self.allowsSensitiveActions() else {
                 self.appendLog(pluginId: pluginId, message: "BLOCKED: set_draft requires @permission chat")
                 return .bool(false)
             }
@@ -2325,6 +2340,7 @@ public final class FullGramPluginManager: @unchecked Sendable {
             var info: [String: Any] = ["text": text, "pluginId": pluginId]
             if let peerId { info["peerId"] = peerId }
             DispatchQueue.main.async {
+                guard self.allowsSensitiveActions() else { return }
                 NotificationCenter.default.post(name: FullGramPluginNotifications.setDraftRequested, object: nil, userInfo: info)
             }
             return .bool(true)
@@ -2342,7 +2358,7 @@ public final class FullGramPluginManager: @unchecked Sendable {
         }
         let httpGetFn: ([FullGramPluginValue]) -> FullGramPluginValue = { [weak self] args in
             guard let self else { return .nil }
-            guard allowNetwork else {
+            guard allowNetwork && self.allowsSensitiveActions() else {
                 self.appendLog(pluginId: pluginId, message: "BLOCKED: http_get requires @permission net")
                 return .nil
             }
@@ -2353,7 +2369,7 @@ public final class FullGramPluginManager: @unchecked Sendable {
         }
         let httpPostFn: ([FullGramPluginValue]) -> FullGramPluginValue = { [weak self] args in
             guard let self else { return .nil }
-            guard allowNetwork else {
+            guard allowNetwork && self.allowsSensitiveActions() else {
                 self.appendLog(pluginId: pluginId, message: "BLOCKED: http_post requires @permission net")
                 return .nil
             }
@@ -2367,7 +2383,7 @@ public final class FullGramPluginManager: @unchecked Sendable {
             guard let self, case let .table(box)? = args.first else {
                 return .table(FullGramPluginTableBox(dict: ["ok": .bool(false), "status": .int(0), "error": .string("Invalid spec")]))
             }
-            guard allowNetwork else {
+            guard allowNetwork && self.allowsSensitiveActions() else {
                 self.appendLog(pluginId: pluginId, message: "BLOCKED: http_request requires @permission net")
                 return .table(FullGramPluginTableBox(dict: ["ok": .bool(false), "status": .int(0), "error": .string("Missing @permission net")]))
             }
